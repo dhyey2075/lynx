@@ -12,9 +12,9 @@ Lynx indexes your local photo folders and lets you search tens of thousands of i
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png" />
-    <img alt="Lynx desktop app" src="docs/assets/screenshot-dark.png" width="900" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-search-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-search-light.png" />
+    <img alt="Lynx semantic photo search results" src="docs/assets/screenshot-search-dark.png" width="900" />
   </picture>
 </p>
 

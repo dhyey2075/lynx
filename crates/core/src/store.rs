@@ -224,6 +224,23 @@ impl Store {
         Ok(())
     }
 
+    /// Persistent monotonically increasing revision counter incremented inside every write
+    /// transaction that modifies images/embeddings. Unlike `PRAGMA data_version` (which resets
+    /// per connection), this works reliably across freshly opened connections and processes.
+    pub fn catalog_rev(&self) -> Result<i64> {
+        let val = self.get_meta("catalog_rev")?;
+        Ok(val.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0))
+    }
+
+    fn bump_catalog_rev_tx(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('catalog_rev', '1')
+             ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn data_version(&self) -> Result<i64> {
         let v: i64 = self
             .conn
@@ -256,6 +273,7 @@ impl Store {
         if rebuild {
             let tx = self.conn.transaction()?;
             tx.execute("UPDATE images SET embedding = NULL, error = NULL", [])?;
+            Self::bump_catalog_rev_tx(&tx)?;
             tx.commit()?;
         }
 
@@ -363,6 +381,7 @@ impl Store {
         };
 
         tx.execute("DELETE FROM roots WHERE id = ?1", [root_id])?;
+        Self::bump_catalog_rev_tx(&tx)?;
         tx.commit()?;
         Ok((ids.len(), ids))
     }
@@ -453,6 +472,7 @@ impl Store {
                 ids.push((id, rec.path.clone()));
             }
         }
+        Self::bump_catalog_rev_tx(&tx)?;
         tx.commit()?;
         Ok(ids)
     }
@@ -468,6 +488,9 @@ impl Store {
             for id in ids {
                 deleted += stmt.execute([id])?;
             }
+        }
+        if deleted > 0 {
+            Self::bump_catalog_rev_tx(&tx)?;
         }
         tx.commit()?;
         Ok(deleted)

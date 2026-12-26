@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.1.2",
+    "date": "2026-12-26",
+    "previousVersion": "0.1.1",
+    "highlights": [
+      "Lynx can now connect directly to local AI assistants so you can search and manage your photo library from chat."
+    ],
+    "sections": [
+      {
+        "title": "Search & Results",
+        "items": [
+          {
+            "type": "new",
+            "text": "See how much disk space your index (catalog and thumbnails) uses right next to the indexed photo count in the footer."
+          },
+          {
+            "type": "fixed",
+            "text": "Newly indexed photos now appear in search results immediately without restarting the app."
+          }
+        ]
+      },
+      {
+        "title": "AI Assistant Integration (MCP)",
+        "items": [
+          {
+            "type": "new",
+            "text": "Added a local MCP server (run lynx-cli.exe mcp) so compatible assistants like Claude Desktop, Cursor, and VS Code can search, filter, list locations, index folders or photos, check status, and open or reveal photos privately on your PC."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.1",
     "date": "2026-12-26",
     "previousVersion": "0.1.0",

@@ -29,12 +29,13 @@ pub struct SearchResult {
 }
 
 /// In-memory exact dot-product vector index stored as contiguous f16 values.
-/// Automatically reloads when SQLite `PRAGMA data_version` changes.
+/// Automatically reloads whenever the catalog revision changes (across connections/processes).
 pub struct VectorIndex {
     ids: Vec<i64>,
     vectors_f16: Vec<f16>,
     dim: usize,
-    data_version: Option<i64>,
+    catalog_rev: Option<i64>,
+    indexed_count_snapshot: Option<usize>,
 }
 
 impl VectorIndex {
@@ -43,7 +44,8 @@ impl VectorIndex {
             ids: Vec::new(),
             vectors_f16: Vec::new(),
             dim,
-            data_version: None,
+            catalog_rev: None,
+            indexed_count_snapshot: None,
         }
     }
 
@@ -66,7 +68,7 @@ impl VectorIndex {
             .parse()
             .context("Invalid 'dim' metadata")?;
 
-        let data_version = store.data_version()?;
+        let catalog_rev = store.catalog_rev()?;
 
         let expected_rows: usize = store.conn().query_row(
             "SELECT COUNT(*) FROM images WHERE embedding IS NOT NULL",
@@ -98,11 +100,12 @@ impl VectorIndex {
             }
         }
 
+        let loaded_count = ids.len();
         tracing::info!(
-            "Loaded {} vectors (dim={}, data_version={}) into RAM ({:.1} MB)",
-            ids.len(),
+            "Loaded {} vectors (dim={}, catalog_rev={}) into RAM ({:.1} MB)",
+            loaded_count,
             dim,
-            data_version,
+            catalog_rev,
             (vectors_f16.len() * 2) as f64 / (1024.0 * 1024.0)
         );
 
@@ -110,13 +113,22 @@ impl VectorIndex {
             ids,
             vectors_f16,
             dim,
-            data_version: Some(data_version),
+            catalog_rev: Some(catalog_rev),
+            indexed_count_snapshot: Some(loaded_count),
         })
     }
 
     pub fn reload_if_changed(&mut self, store: &Store) -> Result<bool> {
-        let current = store.data_version()?;
-        if self.data_version == Some(current) {
+        let current_rev = store.catalog_rev()?;
+        let current_count: usize = store.conn().query_row(
+            "SELECT COUNT(*) FROM images WHERE embedding IS NOT NULL",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? as usize;
+
+        if self.catalog_rev == Some(current_rev)
+            && self.indexed_count_snapshot == Some(current_count)
+        {
             return Ok(false);
         }
         *self = Self::load(store)?;

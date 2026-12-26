@@ -89,6 +89,7 @@ pub struct AppStatus {
     pub message: Option<String>,
     pub index_dir: String,
     pub indexed_count: usize,
+    pub index_size_bytes: u64,
     pub failed_count: i64,
     pub provider: String,
     pub model_id: String,
@@ -111,6 +112,8 @@ pub struct UiSearchHit {
     pub taken_at: Option<String>,
     pub location_name: Option<String>,
     pub camera_model: Option<String>,
+    pub score: f32,
+    pub match_pct: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,6 +260,7 @@ fn spawn_loader(app_handle: tauri::AppHandle, state_inner: Arc<Mutex<InnerState>
                 st.status.model_present = true;
                 st.status.missing_files.clear();
                 st.status.indexed_count = count;
+                st.status.index_size_bytes = paths.index_storage_bytes();
                 st.status.failed_count = failed_count;
                 st.status.provider = provider;
                 st.status.llm_model = llm_model;
@@ -284,6 +288,7 @@ fn status(state: State<'_, AppState>) -> Result<AppStatus, String> {
         && let Ok(stats) = store.stats(&state.paths.db)
     {
         st.status.indexed_count = stats.indexed_count as usize;
+        st.status.index_size_bytes = state.paths.index_storage_bytes();
         st.status.failed_count = stats.failed_count;
     }
     Ok(st.status.clone())
@@ -378,6 +383,7 @@ async fn search(
     }
     let top_k = top.unwrap_or(50).clamp(1, 200);
     let paths = state.paths.clone();
+    let manifest = state.manifest.clone();
     let inner = state.inner.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -531,6 +537,8 @@ async fn search(
 
         let hits = VectorIndex::resolve_hits(&store, ranked).map_err(|e| format!("{e:#}"))?;
 
+        let is_metadata_only =
+            candidate_ids.is_some() && semantic_query.trim().is_empty();
         let ui_hits = hits
             .into_iter()
             .map(|h| UiSearchHit {
@@ -540,6 +548,12 @@ async fn search(
                 taken_at: h.taken_at,
                 location_name: h.location_name,
                 camera_model: h.camera_model,
+                score: h.score,
+                match_pct: if is_metadata_only {
+                    None
+                } else {
+                    Some((manifest.match_probability(h.score) * 100.0).round())
+                },
             })
             .collect();
 
@@ -899,17 +913,21 @@ fn spawn_index_job(
 
         let _ = app.emit("index-progress", prog);
 
-        // Refresh app status and start engine loader if index was previously missing.
+        // Refresh app status, reload vectors immediately if already loaded, or start engine loader.
         if paths.db.is_file() {
             if need_reload {
                 spawn_loader(app, inner, paths, manifest);
             } else if let Ok(mut st) = inner.lock() {
                 st.status.index_present = true;
-                if let Ok(store) = Store::open_read_only(&paths.db)
-                    && let Ok(stats) = store.stats(&paths.db)
-                {
-                    st.status.indexed_count = stats.indexed_count as usize;
-                    st.status.failed_count = stats.failed_count;
+                if let Ok(store) = Store::open_read_only(&paths.db) {
+                    if let Some(eng) = st.engine.as_mut() {
+                        let _ = eng.vectors.reload_if_changed(&store);
+                    }
+                    if let Ok(stats) = store.stats(&paths.db) {
+                        st.status.indexed_count = stats.indexed_count as usize;
+                        st.status.index_size_bytes = paths.index_storage_bytes();
+                        st.status.failed_count = stats.failed_count;
+                    }
                 }
                 let snap = st.status.clone();
                 drop(st);
@@ -1197,6 +1215,7 @@ pub fn run() {
         message: Some("Loading model and vectors...".to_string()),
         index_dir: paths.root.display().to_string(),
         indexed_count: 0,
+        index_size_bytes: 0,
         failed_count: 0,
         provider: "CPU".to_string(),
         model_id: manifest.model_id.clone(),

@@ -2,6 +2,15 @@
 
 All notable user-facing changes to **Lynx** are documented here.
 
+## 0.1.2 — 2026-12-26
+
+### New
+- **Local MCP server:** Connect AI assistants like Claude Desktop, Cursor, or VS Code directly to your local photo library using `lynx-cli.exe mcp`. Search photos, filter by date or place, check library status, list locations, index folders or files, and open or reveal photos right from your assistant.
+- **Index storage size:** The footer now displays how much disk space your index (catalog + thumbnails) uses right next to the indexed photo count (also shown in CLI `status` and MCP `get_status`).
+
+### Fixed
+- **Newly indexed photos searchable immediately:** Fixed an issue where newly added photos did not show up in search results until restarting the app.
+
 ## 0.1.1 — 2026-12-26
 
 ### New

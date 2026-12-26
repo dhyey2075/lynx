@@ -1,3 +1,5 @@
+mod mcp;
+
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -114,18 +116,28 @@ enum Commands {
 
     /// Backfill EXIF date, location, camera, and dimensions for already-indexed images
     BackfillMeta,
+
+    /// Run a local stdio MCP server exposing Lynx tools to AI assistants
+    Mcp,
 }
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let is_mcp = matches!(cli.command, Commands::Mcp);
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
         .with_target(false)
+        .with_writer(move || -> Box<dyn std::io::Write> {
+            if is_mcp {
+                Box::new(std::io::stderr())
+            } else {
+                Box::new(std::io::stdout())
+            }
+        })
         .init();
-
-    let cli = Cli::parse();
     let paths = match cli.index_dir {
         Some(dir) => IndexPaths::from_root(dir),
         None => IndexPaths::default_paths()?,
@@ -199,6 +211,7 @@ fn main() -> Result<()> {
             println!("Updated metadata for {updated} indexed image(s).");
             Ok(())
         }
+        Commands::Mcp => mcp::run_mcp_server(paths, manifest),
     }
 }
 
@@ -585,10 +598,19 @@ fn cmd_status(paths: &IndexPaths, manifest: &Manifest) -> Result<()> {
 
     let store = Store::open_read_only(&paths.db)?;
     let stats = store.stats(&paths.db)?;
+    let db_bytes = paths.db_storage_bytes();
+    let thumbs_bytes = paths.thumbs_storage_bytes();
+    let total_index_bytes = db_bytes.saturating_add(thumbs_bytes);
     println!(
         "Catalog DB:      {} ({:.2} MB)",
         paths.db.display(),
         stats.db_size_bytes as f64 / (1024.0 * 1024.0)
+    );
+    println!(
+        "Index storage:   {:.2} MB (DB {:.2} MB + thumbnails {:.2} MB)",
+        total_index_bytes as f64 / (1024.0 * 1024.0),
+        db_bytes as f64 / (1024.0 * 1024.0),
+        thumbs_bytes as f64 / (1024.0 * 1024.0)
     );
     println!(
         "DB model:        {} (dim={}, pp_ver={})",

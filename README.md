@@ -10,6 +10,14 @@
 
 Lynx indexes your local photo folders and lets you search tens of thousands of images with natural-language descriptions like *"red car on a rainy street"*, *"beach sunset"*, or *"pink dress in 2019"*. No cloud uploads, no accounts, and no subscriptions.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png" />
+    <img alt="Lynx desktop app" src="docs/assets/screenshot-dark.png" width="900" />
+  </picture>
+</p>
+
 ---
 
 ## Features
@@ -79,6 +87,25 @@ lynx-cli.exe remove "D:\Photos"
 ```
 
 Add `--cpu` to `index` if you want to run on CPU, or `--index-dir "E:\MyIndex"` to store the index somewhere other than the default `%LOCALAPPDATA%\lynx`.
+
+---
+
+## Use with AI Assistants (Local MCP)
+
+Lynx includes a built-in local MCP server so assistants like Claude Desktop, Cursor, or VS Code can search and manage your photos privately on your PC:
+
+```json
+{
+  "mcpServers": {
+    "lynx": {
+      "command": "C:\\path\\to\\lynx-cli.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Everything stays local on your computer.
 
 ---
 

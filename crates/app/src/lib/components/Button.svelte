@@ -28,7 +28,7 @@
 
   const sizes = {
     default: "h-8 px-3",
-    sm: "h-7 px-2.5 text-[11.5px]",
+    sm: "h-7 px-2.5 text-xs",
     icon: "h-8 w-8 p-0",
   };
 </script>

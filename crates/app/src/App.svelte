@@ -114,6 +114,7 @@
     message: "Loading model and vectors...",
     index_dir: "",
     indexed_count: 0,
+    index_size_bytes: 0,
     failed_count: 0,
     provider: "CPU",
     model_id: "",
@@ -364,6 +365,8 @@
 
   function formatBytes(n) {
     if (!n) return "0 MB";
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   }
 
@@ -469,7 +472,7 @@
         class="h-7 w-7 rounded-[7px] shadow-xs"
         draggable="false"
       />
-      <span class="text-[13.5px] font-semibold tracking-tight">Lynx</span>
+      <span class="text-sm font-semibold tracking-tight">Lynx</span>
     </div>
 
     <!-- Search Input -->
@@ -484,7 +487,7 @@
         bind:value={query}
         onkeydown={onKeydown}
         disabled={status.state !== "ready"}
-        class="h-8.5 w-full rounded-lg border border-input bg-background pl-8.5 pr-16 text-[13px] text-foreground placeholder:text-muted-foreground/80 shadow-xs transition-colors focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55"
+        class="h-8.5 w-full rounded-lg border border-input bg-background pl-8.5 pr-16 text-sm text-foreground placeholder:text-muted-foreground/80 shadow-xs transition-colors focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55"
       />
       {#if query}
         <button
@@ -587,7 +590,7 @@
         onclick={() => toggleGpuMode(false)}
         title="CPU mode: CPU indexing, instant pure SigLIP 2 search"
         class={cn(
-          "inline-flex h-full items-center gap-1 rounded-md px-2.5 text-[11.5px] font-medium transition-all cursor-pointer",
+          "inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-all cursor-pointer",
           !status.gpu_mode
             ? "bg-background text-foreground shadow-xs"
             : "text-muted-foreground hover:text-foreground"
@@ -601,7 +604,7 @@
         onclick={() => toggleGpuMode(true)}
         title="GPU mode: CUDA indexing and optional Gemma filter extraction"
         class={cn(
-          "inline-flex h-full items-center gap-1 rounded-md px-2.5 text-[11.5px] font-medium transition-all cursor-pointer",
+          "inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-all cursor-pointer",
           status.gpu_mode
             ? "bg-primary text-primary-foreground shadow-xs"
             : "text-muted-foreground hover:text-foreground"
@@ -621,7 +624,7 @@
         ? "Toggle on-device Gemma query filter extraction (date, location, camera)"
         : "Switch to GPU mode to enable LLM query filters"}
       class={cn(
-        "inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer disabled:pointer-events-none disabled:opacity-40",
+        "inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:pointer-events-none disabled:opacity-40",
         status.gpu_mode && status.llm_filters
           ? "border-primary/45 bg-primary/12 text-primary"
           : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -1047,10 +1050,16 @@
 
   <!-- Status Footer -->
   <footer
-    class="flex h-7.5 shrink-0 items-center gap-2 border-t border-border bg-card/85 px-4 text-[11.5px] text-muted-foreground backdrop-blur-md"
+    class="flex h-8 shrink-0 items-center gap-2 border-t border-border bg-card/85 px-4 text-xs text-muted-foreground backdrop-blur-md"
   >
     <span class="font-medium text-foreground/85">{status.indexed_count.toLocaleString()}</span>
     <span>indexed</span>
+    {#if status.index_size_bytes > 0}
+      <span class="opacity-40">·</span>
+      <span title="Storage used by the photo catalog and thumbnails">
+        {formatBytes(status.index_size_bytes)}
+      </span>
+    {/if}
     <span class="opacity-40">·</span>
     <span>
       {#if lastQueryMs !== null}
@@ -1059,8 +1068,6 @@
         No query yet
       {/if}
     </span>
-    <span class="opacity-40">·</span>
-    <span>Encoder: {status.provider}</span>
     <span class="ml-auto flex items-center gap-2">
       <button
         type="button"

@@ -76,6 +76,45 @@ impl IndexPaths {
         let path = self.thumb_path(id);
         let _ = fs::remove_file(path);
     }
+
+    /// Total bytes used by the SQLite catalog (including WAL/SHM files).
+    pub fn db_storage_bytes(&self) -> u64 {
+        let mut total = 0u64;
+        for name in ["catalog.db", "catalog.db-wal", "catalog.db-shm"] {
+            if let Ok(m) = fs::metadata(self.root.join(name)) {
+                total = total.saturating_add(m.len());
+            }
+        }
+        total
+    }
+
+    /// Total bytes used by cached thumbnails under `thumbs/`.
+    pub fn thumbs_storage_bytes(&self) -> u64 {
+        fn dir_bytes(dir: &Path) -> u64 {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return 0;
+            };
+            let mut sum = 0u64;
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.is_file() {
+                    sum = sum.saturating_add(meta.len());
+                } else if meta.is_dir() {
+                    sum = sum.saturating_add(dir_bytes(&entry.path()));
+                }
+            }
+            sum
+        }
+        dir_bytes(&self.thumbs_dir)
+    }
+
+    /// Combined bytes used by the index (`catalog.db` + WAL/SHM + `thumbs/`).
+    pub fn index_storage_bytes(&self) -> u64 {
+        self.db_storage_bytes()
+            .saturating_add(self.thumbs_storage_bytes())
+    }
 }
 
 /// Canonicalize a path without Windows `\\?\` verbatim prefixes, ensuring valid UTF-8.

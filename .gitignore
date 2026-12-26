@@ -24,6 +24,9 @@ settings.json
 /eval/refs
 /eval/results.md
 
+# Local exports / media
+/exports
+
 # OS & editor files
 .DS_Store
 Thumbs.db

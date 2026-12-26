@@ -10,7 +10,8 @@ pub mod store;
 
 pub use indexer::{IndexEvent, IndexOptions, IndexSummary, backfill_missing_metadata, index_files, index_root};
 pub use llm_filter::{
-    ExtractedFilters, detect_gemma_model, extract_filters_with_gemma, warmup_gemma_model,
+    ExtractedFilters, detect_gemma_model, extract_filters_with_gemma, ground_filters_with_catalog,
+    warmup_gemma_model,
 };
 pub use manifest::{DownloadProgress, Manifest, ModelFileEntry, ModelFiles};
 pub use metadata::ImageMetadata;

@@ -1,5 +1,49 @@
 [
   {
+    "version": "0.1.1",
+    "date": "2026-12-26",
+    "previousVersion": "0.1.0",
+    "highlights": [
+      "Fresh Lynx logo, faster keyboard shortcuts to search, a single .exe installer, and much more reliable location & date filtering."
+    ],
+    "sections": [
+      {
+        "title": "Search & Filters",
+        "items": [
+          {
+            "type": "new",
+            "text": "Press Ctrl+K, Ctrl+F, or / from anywhere in the app to jump straight to the search box."
+          },
+          {
+            "type": "improved",
+            "text": "Replaced the star icon on Filters with a clearer funnel icon."
+          },
+          {
+            "type": "fixed",
+            "text": "Fixed Smart Filters returning no results for queries like \"photos at Ankleshwar\" by preventing false dates and matching places and years directly against your indexed photos."
+          }
+        ]
+      },
+      {
+        "title": "Look, Feel & Downloads",
+        "items": [
+          {
+            "type": "new",
+            "text": "Added the new orange Lynx logo across the top bar, What's new view, taskbar, and installer."
+          },
+          {
+            "type": "new",
+            "text": "Windows releases now ship as a single setup .exe installer instead of a zip folder."
+          },
+          {
+            "type": "improved",
+            "text": "Increased font size slightly across the app and cleaned up the Ready to search message."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.0",
     "date": "2026-12-26",
     "previousVersion": null,

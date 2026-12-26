@@ -9,7 +9,7 @@
     ImagePlus,
     Cpu,
     Zap,
-    Sparkles,
+    Filter,
     Sun,
     Moon,
     Monitor,
@@ -31,6 +31,7 @@
   import Button from "./lib/components/Button.svelte";
   import WhatsNewModal from "./lib/components/WhatsNewModal.svelte";
   import changelog from "./lib/changelog.json";
+  import lynxLogo from "./assets/lynx-logo.png";
   import { cn } from "./lib/utils.js";
 
   const CURRENT_VERSION = changelog[0]?.version || "0.1.0";
@@ -95,6 +96,7 @@
   }
 
   let query = $state("");
+  let searchInputEl = $state(null);
   let topK = $state(50);
   let searching = $state(false);
   let hasSearched = $state(false);
@@ -377,10 +379,32 @@
     }
   }
 
+  function focusSearchBox() {
+    if (status.state !== "ready" || whatsNewOpen) return;
+    closeMenus();
+    searchInputEl?.focus();
+    searchInputEl?.select();
+  }
+
   function onGlobalKey(e) {
     if (e.key === "Escape") {
       closeMenus();
       if (whatsNewOpen) closeWhatsNew();
+      return;
+    }
+    const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (isCtrlOrMeta && (key === "k" || key === "f")) {
+      e.preventDefault();
+      focusSearchBox();
+      return;
+    }
+    if (key === "/" && !isCtrlOrMeta && !e.altKey) {
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      if (tag !== "input" && tag !== "textarea" && tag !== "select") {
+        e.preventDefault();
+        focusSearchBox();
+      }
     }
   }
 
@@ -439,11 +463,12 @@
   >
     <!-- Brand -->
     <div class="mr-1 flex items-center gap-2 shrink-0">
-      <div
-        class="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs"
-      >
-        <Images class="h-3.5 w-3.5" strokeWidth={2.2} />
-      </div>
+      <img
+        src={lynxLogo}
+        alt="Lynx"
+        class="h-7 w-7 rounded-[7px] shadow-xs"
+        draggable="false"
+      />
       <span class="text-[13.5px] font-semibold tracking-tight">Lynx</span>
     </div>
 
@@ -451,6 +476,7 @@
     <div class="relative flex flex-1 items-center">
       <Search class="pointer-events-none absolute left-3 h-3.5 w-3.5 text-muted-foreground" />
       <input
+        bind:this={searchInputEl}
         type="text"
         placeholder={status.state === "ready"
           ? "Search your photos… (e.g. pink dress, beach sunset)"
@@ -464,17 +490,26 @@
         <button
           type="button"
           aria-label="Clear search"
-          onclick={() => (query = "")}
+          onclick={() => {
+            query = "";
+            searchInputEl?.focus();
+          }}
           class="absolute right-10 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
         >
           <X class="h-3.5 w-3.5" />
         </button>
+        <kbd
+          class="pointer-events-none absolute right-2 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
+        >
+          ↵
+        </kbd>
+      {:else}
+        <kbd
+          class="pointer-events-none absolute right-2 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
+        >
+          Ctrl K
+        </kbd>
       {/if}
-      <kbd
-        class="pointer-events-none absolute right-2 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
-      >
-        ↵
-      </kbd>
     </div>
 
     <!-- Top K Selector (custom shadcn-style dropdown) -->
@@ -592,7 +627,7 @@
           : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
       )}
     >
-      <Sparkles class="h-3 w-3" />
+      <Filter class="h-3.5 w-3.5" />
       <span>Filters</span>
     </button>
 
@@ -742,7 +777,7 @@
         <span
           class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11.5px] font-medium text-primary"
         >
-          <Sparkles class="h-3 w-3" />
+          <Filter class="h-3 w-3" />
           "{appliedFilters.semantic_query}"
         </span>
       {/if}
@@ -882,16 +917,16 @@
       </div>
     {:else if !hasSearched}
       <div class="flex h-full flex-col items-center justify-center p-8 text-center">
-        <div class="flex max-w-sm flex-col items-center gap-2.5">
-          <div class="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card shadow-xs">
-            <Search class="h-5 w-5 text-muted-foreground" />
+        <div class="flex max-w-md flex-col items-center gap-3">
+          <div class="flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-card shadow-xs">
+            <Search class="h-6 w-6 text-muted-foreground" />
           </div>
-          <h2 class="mt-1 text-base font-semibold tracking-tight">Ready to search</h2>
-          <p class="text-xs leading-relaxed text-muted-foreground">
-            Describe a photo in plain English — like <span class="font-medium text-foreground">"red car on a rainy street"</span> — and press <kbd class="rounded border border-border bg-muted px-1 py-0.5 text-[10px]">Enter</kbd>.
+          <h2 class="mt-1 text-xl font-semibold tracking-tight">Ready to search</h2>
+          <p class="text-[15px] leading-relaxed text-muted-foreground">
+            Describe a photo in plain English, like <span class="font-medium text-foreground">"red car on a rainy street"</span>, and press <kbd class="rounded border border-border bg-muted px-1.5 py-0.5 text-xs">Enter</kbd>.
           </p>
           {#if status.gpu_mode}
-            <p class="text-[11px] text-muted-foreground/80">
+            <p class="text-[13.5px] leading-relaxed text-muted-foreground/85">
               Turn on <span class="font-medium text-foreground">Filters</span> to extract dates and locations with on-device Gemma.
             </p>
           {/if}

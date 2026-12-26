@@ -45,58 +45,55 @@ jobs:
         shell: pwsh
         run: cargo build -p cli --release --locked
 
-      - name: Build desktop frontend
+      - name: Stage CLI indexer resources for installer
+        shell: pwsh
+        run: |
+          $res = "crates/app/src-tauri/resources"
+          New-Item -ItemType Directory -Force -Path $res | Out-Null
+          Copy-Item "target/release/lynx-cli.exe" "$res/"
+          foreach ($dll in @("onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll")) {
+            $p = "target/release/$dll"
+            if (Test-Path $p) {
+              Copy-Item $p "$res/"
+            }
+          }
+
+      - name: Build desktop frontend and single Windows installer (.exe)
         shell: pwsh
         working-directory: crates/app
         run: |
           npm ci
-          npm run build
+          npx tauri build --bundles nsis -- --locked
 
-      - name: Build desktop app (CPU only)
-        shell: pwsh
-        run: cargo build -p app --release --locked
-
-      - name: Package Windows release archive
+      - name: Prepare release asset
         id: package
         shell: pwsh
         run: |
-          $stage = "dist/lynx-windows-x64"
-          New-Item -ItemType Directory -Force -Path "$stage/models" | Out-Null
-
-          Copy-Item "target/release/lynx.exe" "$stage/"
-          Copy-Item "target/release/lynx-cli.exe" "$stage/"
-          Get-ChildItem "target/release" -Filter "*.dll" | ForEach-Object {
-            Copy-Item $_.FullName "$stage/"
+          $setup = Get-ChildItem "target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) {
+            throw "NSIS installer not found in target/release/bundle/nsis"
           }
-          Copy-Item "models/manifest.json" "$stage/models/"
-          Copy-Item "README.md" "$stage/"
-          Copy-Item "CHANGELOG.md" "$stage/"
-          Copy-Item "LICENSE" "$stage/"
-
-          $zip = "dist/lynx-windows-x64.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
-
-          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  lynx-windows-x64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii
-
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $tag = $env:GITHUB_REF_NAME
+            $outName = "Lynx-$tag-x64-setup.exe"
             echo "tag=$tag" >> $env:GITHUB_OUTPUT
             echo "name=Lynx $tag" >> $env:GITHUB_OUTPUT
             echo "prerelease=false" >> $env:GITHUB_OUTPUT
           } else {
+            $outName = "Lynx-x64-setup.exe"
             echo "tag=latest" >> $env:GITHUB_OUTPUT
             echo "name=Lynx (latest build)" >> $env:GITHUB_OUTPUT
             echo "prerelease=true" >> $env:GITHUB_OUTPUT
           }
+          Copy-Item $setup.FullName "dist/$outName" -Force
+          echo "asset=dist/$outName" >> $env:GITHUB_OUTPUT
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lynx-windows-x64
-          path: |
-            dist/lynx-windows-x64.zip
-            dist/lynx-windows-x64.zip.sha256
+          name: lynx-windows-installer
+          path: ${{ steps.package.outputs.asset }}
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -107,8 +104,5 @@ jobs:
           make_latest: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
           generate_release_notes: ${{ startsWith(github.ref, 'refs/tags/v') }}
           body: |
-            Download `lynx-windows-x64.zip`, extract all files to a folder, and launch `lynx.exe`.
-            Verify integrity using `lynx-windows-x64.zip.sha256`.
-          files: |
-            dist/lynx-windows-x64.zip
-            dist/lynx-windows-x64.zip.sha256
+            Download and run the single `.exe` installer below to install Lynx on Windows.
+          files: ${{ steps.package.outputs.asset }}

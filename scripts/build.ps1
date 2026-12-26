@@ -46,6 +46,16 @@ if ($Target -eq "cli" -or $Target -eq "all") {
 }
 
 if ($Target -eq "app" -or $Target -eq "all") {
+    $resDir = "crates\app\src-tauri\resources"
+    New-Item -ItemType Directory -Force -Path $resDir | Out-Null
+    if (Test-Path "target\release\lynx-cli.exe") {
+        Copy-Item "target\release\lynx-cli.exe" "$resDir\" -Force
+        foreach ($dll in @("onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll")) {
+            if (Test-Path "target\release\$dll") {
+                Copy-Item "target\release\$dll" "$resDir\" -Force
+            }
+        }
+    }
     Push-Location "crates\app"
     try {
         npm.cmd run build

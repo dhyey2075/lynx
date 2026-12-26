@@ -2,6 +2,20 @@
 
 All notable user-facing changes to **Lynx** are documented here.
 
+## 0.1.1 — 2026-12-26
+
+### New
+- **New Lynx logo & app icon:** Sharp orange lynx-eye aperture logo across the app, taskbar, installer, and README.
+- **Keyboard shortcuts to search:** Press `Ctrl+K`, `Ctrl+F`, or `/` anytime to jump straight into the search box.
+- **Single `.exe` Windows installer:** Releases now download as one simple setup `.exe` instead of a zip folder full of files.
+
+### Improved
+- **Cleaner, larger text:** Increased base font size for better readability and simplified the **Ready to search** prompt.
+- **Clearer Filters icon:** Switched the Filters toggle to a funnel icon.
+
+### Fixed
+- **Smart Filters location & date search:** Fixed an issue where queries like *"photos at Ankleshwar"* could return no results by tightening filter detection and matching cities, states, countries, and years directly against your library.
+
 ## 0.1.0 — 2026-12-26
 
 ### New

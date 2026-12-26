@@ -4,6 +4,7 @@
 /crates/app/dist
 /crates/app/src-tauri/target
 /crates/app/src-tauri/gen
+/crates/app/src-tauri/resources
 *.exe
 *.dll
 *.msi

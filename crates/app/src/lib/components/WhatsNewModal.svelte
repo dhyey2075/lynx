@@ -1,5 +1,6 @@
 <script>
-  import { Zap, X, ChevronDown, ChevronRight, Images } from "lucide-svelte";
+  import { Zap, X, ChevronDown, ChevronRight } from "lucide-svelte";
+  import lynxLogo from "../../assets/lynx-logo.png";
 
   let { open = false, entries = [], onclose } = $props();
 
@@ -102,11 +103,12 @@
       <div class="thin-scroll flex-1 overflow-y-auto px-7 py-6">
         <!-- Hero -->
         <div class="mb-6 flex items-center gap-3.5">
-          <div
-            class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/25"
-          >
-            <Images class="h-6 w-6" />
-          </div>
+          <img
+            src={lynxLogo}
+            alt="Lynx"
+            class="h-12 w-12 shrink-0 rounded-xl shadow-sm"
+            draggable="false"
+          />
           <div>
             <h2 class="text-xl font-semibold tracking-tight text-foreground">
               Lynx is now {latest.version}

@@ -1,6 +1,12 @@
-# Lynx
+<p align="center">
+  <img src="docs/assets/lynx-logo.png" alt="Lynx logo" width="112" height="112" />
+</p>
 
-**Find any photo on your Windows PC using plain English — fast, private, and completely offline.**
+<h1 align="center">Lynx</h1>
+
+<p align="center">
+  <strong>Find any photo on your Windows PC using plain English. Fast, private, and completely offline.</strong>
+</p>
 
 Lynx indexes your local photo folders and lets you search tens of thousands of images with natural-language descriptions like *"red car on a rainy street"*, *"beach sunset"*, or *"pink dress in 2019"*. No cloud uploads, no accounts, and no subscriptions.
 
@@ -23,12 +29,11 @@ Lynx indexes your local photo folders and lets you search tens of thousands of i
 
 ## Getting Started
 
-1. **Download** `lynx-windows-x64.zip` from the [**Releases**](../../releases) page.
-2. **Extract** the entire zip into a folder (keep `lynx.exe`, `lynx-cli.exe`, the `.dll` files, and the `models` folder together).
-3. **Launch** `lynx.exe`.
-4. Click **Index folder…** (or **Index images…**) and select your photos.
+1. **Download** `Lynx-x64-setup.exe` (or the latest versioned `Lynx-v*-x64-setup.exe`) from the [**Releases**](../../releases) page.
+2. **Run** the installer and launch **Lynx** from the Start Menu.
+3. Click **Index folder…** (or **Index images…**) and select your photos.
    - On first use, the app downloads the required local model files once and checks their integrity automatically.
-5. Type a description in the search bar and press **Enter**.
+4. Type a description in the search bar and press **Enter**.
 
 ### Keyboard & Mouse Tips
 

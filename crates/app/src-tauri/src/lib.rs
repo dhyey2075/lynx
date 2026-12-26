@@ -9,7 +9,8 @@ use tauri::{Emitter, Manager, State};
 
 use imgsearch_core::{
     ExtractedFilters, IndexPaths, Manifest, Store, TextEncoder, VectorIndex,
-    backfill_missing_metadata, detect_gemma_model, extract_filters_with_gemma, warmup_gemma_model,
+    backfill_missing_metadata, detect_gemma_model, extract_filters_with_gemma,
+    ground_filters_with_catalog, warmup_gemma_model,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -390,8 +391,10 @@ async fn search(
             )
         };
 
-        // Step 1: ONLY when GPU mode AND the LLM Filters switch are both ON, run on-device
-        // Google Gemma (via Ollama on GPU) to extract deterministic metadata filters.
+        let store = Store::open_read_only(&paths.db).map_err(|e| format!("{e:#}"))?;
+
+        // Step 1: ONLY when GPU mode AND the Filters switch are both ON, run on-device
+        // Google Gemma (via Ollama on GPU) + deterministic catalog grounding.
         let use_llm = gpu_mode && llm_filters;
         let mut applied_filters: Option<ExtractedFilters> = None;
         let mut filter_warning: Option<String> = None;
@@ -408,28 +411,52 @@ async fn search(
                     }
                     Err(err) => {
                         filter_warning = Some(format!(
-                            "Ollama not running; skipped LLM filter extraction ({err})"
+                            "Ollama not running; skipped filter extraction ({err})"
                         ));
                         None
                     }
                 },
             };
 
+            let loc_tokens = store.list_distinct_location_tokens().unwrap_or_default();
+
             if let Some(model_name) = model_opt {
                 match extract_filters_with_gemma(&trimmed, &model_name) {
-                    Ok(f) => {
+                    Ok(mut f) => {
+                        ground_filters_with_catalog(&mut f, &trimmed, &loc_tokens);
                         applied_filters = Some(f);
                     }
                     Err(err) => {
-                        filter_warning = Some(format!(
-                            "Gemma filter extraction failed; using semantic search only ({err:#})"
-                        ));
+                        let mut f = ExtractedFilters {
+                            semantic_query: trimmed.clone(),
+                            llm_model: Some("fallback".to_string()),
+                            ..Default::default()
+                        };
+                        ground_filters_with_catalog(&mut f, &trimmed, &loc_tokens);
+                        if f.has_metadata_filters() {
+                            applied_filters = Some(f);
+                        } else {
+                            filter_warning = Some(format!(
+                                "Gemma filter extraction failed; using semantic search only ({err:#})"
+                            ));
+                        }
                     }
                 }
-            } else if filter_warning.is_none() {
-                filter_warning = Some(
-                    "No Gemma model found in Ollama (run e.g. `ollama pull gemma3:1b`).".to_string(),
-                );
+            } else {
+                let mut f = ExtractedFilters {
+                    semantic_query: trimmed.clone(),
+                    llm_model: None,
+                    ..Default::default()
+                };
+                ground_filters_with_catalog(&mut f, &trimmed, &loc_tokens);
+                if f.has_metadata_filters() {
+                    applied_filters = Some(f);
+                } else if filter_warning.is_none() {
+                    filter_warning = Some(
+                        "No Gemma model found in Ollama (run e.g. `ollama pull gemma3:1b`)."
+                            .to_string(),
+                    );
+                }
             }
         }
         let filter_ms = if use_llm {
@@ -438,7 +465,6 @@ async fn search(
             0.0
         };
 
-        let store = Store::open_read_only(&paths.db).map_err(|e| format!("{e:#}"))?;
         let candidate_ids = match &applied_filters {
             Some(f) => store.query_candidate_ids(f).map_err(|e| format!("{e:#}"))?,
             None => None,
@@ -599,14 +625,22 @@ fn find_cli_exe() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for name in if cfg!(windows) {
-            ["lynx-cli.exe", "imgsearch-cli.exe"]
+        let candidates = if cfg!(windows) {
+            [
+                dir.join("resources").join("lynx-cli.exe"),
+                dir.join("lynx-cli.exe"),
+                dir.join("imgsearch-cli.exe"),
+            ]
         } else {
-            ["lynx-cli", "imgsearch-cli"]
-        } {
-            let sibling = dir.join(name);
-            if sibling.is_file() {
-                return Some(sibling);
+            [
+                dir.join("resources").join("lynx-cli"),
+                dir.join("lynx-cli"),
+                dir.join("imgsearch-cli"),
+            ]
+        };
+        for candidate in candidates {
+            if candidate.is_file() {
+                return Some(candidate);
             }
         }
     }

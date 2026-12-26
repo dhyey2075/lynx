@@ -582,6 +582,25 @@ impl Store {
         Ok(out.into_iter().map(|(id, _)| (id, 1.0f32)).collect())
     }
 
+    pub fn list_distinct_location_tokens(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT location_name FROM images WHERE location_name IS NOT NULL AND location_name != ''",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for r in rows {
+            let full = r?;
+            for part in full.split(',') {
+                let p = part.trim();
+                if p.len() >= 3 && seen.insert(p.to_ascii_lowercase()) {
+                    out.push(p.to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn list_images_needing_metadata(&self) -> Result<Vec<(i64, String)>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, path FROM images WHERE embedding IS NOT NULL AND meta_extracted = 0",

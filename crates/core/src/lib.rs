@@ -7,6 +7,7 @@ pub mod paths;
 pub mod preprocess;
 pub mod search;
 pub mod store;
+pub mod updater;
 
 pub use indexer::{IndexEvent, IndexOptions, IndexSummary, backfill_missing_metadata, index_files, index_root};
 pub use llm_filter::{
@@ -19,3 +20,6 @@ pub use model::{TextEncoder, VisionEncoder};
 pub use paths::IndexPaths;
 pub use search::{SearchHit, SearchResult, VectorIndex};
 pub use store::{IndexStats, RootInfo, Store, WriterLock};
+pub use updater::{
+    UpdateDownloadProgress, UpdateInfo, check_for_update, download_update, is_newer_version,
+};

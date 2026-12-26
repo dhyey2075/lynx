@@ -12,8 +12,8 @@ use std::time::Instant;
 use imgsearch_core::paths::{normalize_path, normalize_path_lexical};
 use imgsearch_core::{
     ExtractedFilters, IndexOptions, IndexPaths, Manifest, Store, TextEncoder, VectorIndex,
-    WriterLock, backfill_missing_metadata, detect_gemma_model, extract_filters_with_gemma,
-    ground_filters_with_catalog, index_files, index_root,
+    WriterLock, backfill_missing_metadata, check_for_update, detect_gemma_model,
+    extract_filters_with_gemma, ground_filters_with_catalog, index_files, index_root,
 };
 
 struct SearchEngine {
@@ -466,6 +466,15 @@ impl LynxMcp {
         .map_err(|e| mcp_err(format!("{e:#}")))?;
 
         json_ok(result)
+    }
+
+    #[tool(description = "Check whether a newer version of Lynx is available on GitHub Releases.")]
+    async fn check_update(&self) -> Result<CallToolResult, McpError> {
+        let result = tokio::task::spawn_blocking(check_for_update)
+            .await
+            .map_err(|e| mcp_err(format!("Task join error: {e}")))?
+            .map_err(|e| mcp_err(format!("{e:#}")))?;
+        json_ok(serde_json::to_value(result).unwrap_or_default())
     }
 
     #[tool(description = "Open an indexed photo by ID in the system default image viewer.")]

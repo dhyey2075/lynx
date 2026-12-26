@@ -12,7 +12,7 @@ use imgsearch_core::indexer::IndexEvent;
 use imgsearch_core::paths::{normalize_path, normalize_path_lexical};
 use imgsearch_core::{
     DownloadProgress, IndexOptions, IndexPaths, IndexSummary, Manifest, Store, TextEncoder,
-    VectorIndex, WriterLock, backfill_missing_metadata, index_files, index_root,
+    VectorIndex, WriterLock, backfill_missing_metadata, check_for_update, index_files, index_root,
 };
 
 #[derive(Parser)]
@@ -117,6 +117,9 @@ enum Commands {
     /// Backfill EXIF date, location, camera, and dimensions for already-indexed images
     BackfillMeta,
 
+    /// Check if a newer version of Lynx is available on GitHub Releases
+    CheckUpdate,
+
     /// Run a local stdio MCP server exposing Lynx tools to AI assistants
     Mcp,
 }
@@ -209,6 +212,22 @@ fn main() -> Result<()> {
         Commands::BackfillMeta => {
             let updated = backfill_missing_metadata(&paths)?;
             println!("Updated metadata for {updated} indexed image(s).");
+            Ok(())
+        }
+        Commands::CheckUpdate => {
+            let info = check_for_update()?;
+            if info.update_available {
+                println!(
+                    "Update available: v{} -> v{}",
+                    info.current_version, info.latest_version
+                );
+                if let Some(url) = info.download_url {
+                    println!("Download: {url}");
+                }
+                println!("Release:  {}", info.release_url);
+            } else {
+                println!("Lynx is up to date (v{}).", info.current_version);
+            }
             Ok(())
         }
         Commands::Mcp => mcp::run_mcp_server(paths, manifest),

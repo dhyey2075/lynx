@@ -54,6 +54,48 @@
   let themeMenuOpen = $state(false);
   let updateToastVisible = $state(false);
   let whatsNewOpen = $state(false);
+  let availableUpdate = $state(null);
+  let updateProgress = $state(null);
+  let updateInProgress = $state(false);
+  let unlistenUpdate = null;
+
+  async function checkForAppUpdate() {
+    try {
+      const info = await invoke("check_app_update");
+      if (info?.update_available && info?.download_url) {
+        availableUpdate = info;
+      }
+    } catch {
+      // Silently ignore offline / rate-limit errors on background check.
+    }
+  }
+
+  async function handleInstallUpdate() {
+    if (!availableUpdate?.download_url || updateInProgress) return;
+    updateInProgress = true;
+    updateProgress = {
+      downloaded: 0,
+      total: availableUpdate.asset_size_bytes || 0,
+      stage: "downloading",
+      message: "Starting download...",
+    };
+    try {
+      await invoke("install_app_update", {
+        downloadUrl: availableUpdate.download_url,
+        latestVersion: availableUpdate.latest_version,
+        expectedSize: availableUpdate.asset_size_bytes || 0,
+      });
+    } catch (e) {
+      updateInProgress = false;
+      updateProgress = null;
+      showToast(`Update failed: ${String(e)}`);
+    }
+  }
+
+  function updatePct() {
+    if (!updateProgress || !updateProgress.total) return 0;
+    return Math.min(100, Math.round((updateProgress.downloaded / updateProgress.total) * 100));
+  }
 
   function markVersionSeen() {
     try {
@@ -430,7 +472,14 @@
     unlistenIndex = await listen("index-progress", (event) => {
       indexJob = event.payload;
     });
+    unlistenUpdate = await listen("update-progress", (event) => {
+      updateProgress = event.payload;
+      if (event.payload?.stage === "error") {
+        updateInProgress = false;
+      }
+    });
     await refreshStatus();
+    checkForAppUpdate();
 
     if (gridContainer) {
       containerWidth = gridContainer.clientWidth;
@@ -451,6 +500,7 @@
   onDestroy(() => {
     if (unlistenStatus) unlistenStatus();
     if (unlistenIndex) unlistenIndex();
+    if (unlistenUpdate) unlistenUpdate();
     if (resizeObserver) resizeObserver.disconnect();
     if (toastTimer) clearTimeout(toastTimer);
     if (mediaQuery) mediaQuery.removeEventListener("change", onMediaChange);
@@ -1087,6 +1137,35 @@
       {:else}
         <span class="inline-block h-1.5 w-1.5 rounded-full bg-muted-foreground/50"></span>
         <span>CPU mode</span>
+      {/if}
+      {#if updateInProgress && updateProgress}
+        <span class="opacity-40">·</span>
+        <span
+          class="inline-flex items-center gap-1.5 rounded-md bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary"
+          title={updateProgress.message}
+        >
+          <Loader2 class="h-3 w-3 animate-spin" />
+          {#if updateProgress.stage === "installing"}
+            <span>Installing…</span>
+          {:else if updateProgress.total > 0}
+            <span class="tabular-nums">
+              Updating {updatePct()}% ({formatBytes(updateProgress.downloaded)} / {formatBytes(updateProgress.total)})
+            </span>
+          {:else}
+            <span>Downloading…</span>
+          {/if}
+        </span>
+      {:else if availableUpdate}
+        <span class="opacity-40">·</span>
+        <button
+          type="button"
+          onclick={handleInstallUpdate}
+          title={`Download and silently install Lynx v${availableUpdate.latest_version}`}
+          class="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 cursor-pointer"
+        >
+          <Download class="h-3 w-3" />
+          <span>Update to {availableUpdate.latest_version}</span>
+        </button>
       {/if}
     </span>
   </footer>

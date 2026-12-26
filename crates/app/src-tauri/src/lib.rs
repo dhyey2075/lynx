@@ -8,9 +8,9 @@ use tauri::http::{Response, StatusCode, header};
 use tauri::{Emitter, Manager, State};
 
 use imgsearch_core::{
-    ExtractedFilters, IndexPaths, Manifest, Store, TextEncoder, VectorIndex,
-    backfill_missing_metadata, detect_gemma_model, extract_filters_with_gemma,
-    ground_filters_with_catalog, warmup_gemma_model,
+    ExtractedFilters, IndexPaths, Manifest, Store, TextEncoder, UpdateDownloadProgress, UpdateInfo,
+    VectorIndex, backfill_missing_metadata, check_for_update, detect_gemma_model, download_update,
+    extract_filters_with_gemma, ground_filters_with_catalog, warmup_gemma_model,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1141,6 +1141,112 @@ fn start_files_index(
 }
 
 #[tauri::command]
+async fn check_app_update() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(check_for_update)
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: tauri::AppHandle,
+    download_url: String,
+    latest_version: String,
+    expected_size: Option<u64>,
+) -> Result<(), String> {
+    let app_for_emit = app.clone();
+    let dest = std::env::temp_dir().join(format!("Lynx-update-v{latest_version}.exe"));
+    let dest_for_dl = dest.clone();
+
+    let dl_res = tauri::async_runtime::spawn_blocking(move || {
+        download_update(&download_url, expected_size.unwrap_or(0), &dest_for_dl, |prog| {
+            let _ = app_for_emit.emit("update-progress", prog);
+        })
+    })
+    .await
+    .map_err(|e| format!("Update download task failed: {e}"))?;
+
+    if let Err(err) = dl_res {
+        let _ = app.emit(
+            "update-progress",
+            UpdateDownloadProgress {
+                downloaded: 0,
+                total: expected_size.unwrap_or(0),
+                stage: "error".to_string(),
+                message: format!("{err:#}"),
+            },
+        );
+        return Err(format!("{err:#}"));
+    }
+
+    // Spawn a hidden detached PowerShell script that waits for this Lynx process to exit,
+    // runs the NSIS installer silently (/S - no setup wizard!), cleans up the temp installer,
+    // and automatically relaunches the updated Lynx binary.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        let pid = std::process::id();
+        let current_exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let install_dir = std::env::var_os("LOCALAPPDATA")
+            .map(|l| PathBuf::from(l).join("Lynx").to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let escape_ps = |s: &str| s.replace('\'', "''");
+        let ps_script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+             while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 250 }}; \
+             $installer = '{inst}'; \
+             $currentExe = '{curr}'; \
+             $installedExe = Join-Path '{inst_dir}' 'lynx.exe'; \
+             $args = @('/S'); \
+             Start-Process -FilePath $installer -ArgumentList $args -Wait -WindowStyle Hidden; \
+             Remove-Item -Path $installer -Force -ErrorAction SilentlyContinue; \
+             if (Test-Path $installedExe) {{ Start-Process -FilePath $installedExe }} \
+             elseif ($currentExe -and (Test-Path $currentExe)) {{ Start-Process -FilePath $currentExe }}; \
+             Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue",
+            pid = pid,
+            inst = escape_ps(&dest.to_string_lossy()),
+            curr = escape_ps(&current_exe),
+            inst_dir = escape_ps(&install_dir),
+        );
+
+        let script_path = std::env::temp_dir().join(format!("lynx_apply_update_{pid}.ps1"));
+        let _ = std::fs::write(&script_path, ps_script);
+
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()
+            .map_err(|e| format!("Failed to launch silent updater: {e}"))?;
+
+        app.exit(0);
+    }
+
+    #[cfg(not(windows))]
+    {
+        return Err("Automatic silent install is only supported on Windows.".to_string());
+    }
+
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+#[tauri::command]
 fn cancel_indexing(state: State<'_, AppState>) -> Result<(), String> {
     let child_opt = {
         let mut st = state.inner.lock().map_err(|_| "State lock poisoned".to_string())?;
@@ -1290,6 +1396,8 @@ pub fn run() {
             open_image,
             reveal_image,
             download_model,
+            check_app_update,
+            install_app_update,
             pick_and_index_folder,
             pick_and_index_images,
             retry_index_folder_cpu,

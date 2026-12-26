@@ -2,6 +2,11 @@
 
 All notable user-facing changes to **Lynx** are documented here.
 
+## 0.1.3 — 2026-12-26
+
+### New
+- **One-click seamless updates:** When a newer version of Lynx is available, an **Update** button appears in the bottom-right corner of the footer. Clicking it shows live download progress, silently installs the update without opening a setup wizard, and restarts Lynx automatically. Also available via CLI (`lynx-cli check-update`) and MCP (`check_update`).
+
 ## 0.1.2 — 2026-12-26
 
 ### New

@@ -1,0 +1,35 @@
+{
+  "model_id": "siglip2-base-patch16-256",
+  "hf_repo": "onnx-community/siglip2-base-patch16-256-ONNX",
+  "dim": 768,
+  "image_size": 256,
+  "preprocess_version": 1,
+  "mean": [0.5, 0.5, 0.5],
+  "std": [0.5, 0.5, 0.5],
+  "max_seq_len": 64,
+  "pad_token_id": 0,
+  "eos_token_id": 1,
+  "lowercase": true,
+  "logit_scale": 4.7265129,
+  "logit_bias": -16.771803,
+  "files": {
+    "vision": {
+      "filename": "vision_model_fp16.onnx",
+      "url": "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/main/onnx/vision_model_fp16.onnx",
+      "sha256": "fe9ad8020a6d3d98d394c9be8f07064066135fc2f87ec11692de0b677c0ac4db",
+      "size_bytes": 186131676
+    },
+    "text": {
+      "filename": "text_model.onnx",
+      "url": "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/main/onnx/text_model.onnx",
+      "sha256": "d3de4a6bbbfcb429b6615ac496790353cf4a4fc0f19fbbe7179e523ae60daaef",
+      "size_bytes": 1129469657
+    },
+    "tokenizer": {
+      "filename": "tokenizer.json",
+      "url": "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/main/tokenizer.json",
+      "sha256": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+      "size_bytes": 34363039
+    }
+  }
+}

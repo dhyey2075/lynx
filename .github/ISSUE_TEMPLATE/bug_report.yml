@@ -1,0 +1,24 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Lynx
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open lynx.exe
+        2. Click ...
+        3. See error ...
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Windows 11, RTX 5060, GPU/CPU mode"

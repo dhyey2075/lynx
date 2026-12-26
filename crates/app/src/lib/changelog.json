@@ -1,0 +1,71 @@
+[
+  {
+    "version": "0.1.0",
+    "date": "2026-12-26",
+    "previousVersion": null,
+    "highlights": [
+      "Everything from picking photos to searching now happens inside one private desktop app — no terminal or cloud account needed."
+    ],
+    "sections": [
+      {
+        "title": "Search & Smart Filters",
+        "items": [
+          {
+            "type": "new",
+            "text": "Search your photos using plain English descriptions like \"beach sunset\" or \"red car on a rainy street\"."
+          },
+          {
+            "type": "new",
+            "text": "Added an independent Filters switch (off by default for instant search). Turn it on in GPU mode to pull dates, locations, and camera details out of your query automatically."
+          },
+          {
+            "type": "improved",
+            "text": "Replaced the result count menu (20 / 50 / 100) with a clean custom dropdown matching the app theme."
+          }
+        ]
+      },
+      {
+        "title": "Indexing & Photo Details",
+        "items": [
+          {
+            "type": "new",
+            "text": "Added Index folder… and Index images… right in the app with live progress, cancel, and automatic first-time setup."
+          },
+          {
+            "type": "new",
+            "text": "Added a CPU / GPU switch in the top bar so you can choose faster NVIDIA GPU indexing or run on CPU anytime."
+          },
+          {
+            "type": "new",
+            "text": "Automatically reads photo dates, locations, and camera details offline and displays them when hovering over a photo."
+          },
+          {
+            "type": "improved",
+            "text": "Re-indexing skips unchanged photos automatically, and selecting a subfolder inside an already-indexed folder now works without overlap errors."
+          },
+          {
+            "type": "fixed",
+            "text": "Phone photos with extra embedded data (like motion photos or HDR shots) now index cleanly instead of being marked as failed."
+          }
+        ]
+      },
+      {
+        "title": "Interface & Appearance",
+        "items": [
+          {
+            "type": "new",
+            "text": "Added Light, Dark, and System theme support — automatically matching your Windows theme when you open the app."
+          },
+          {
+            "type": "new",
+            "text": "Added this What's new notification and changelog view so you can always see what changed after an update."
+          },
+          {
+            "type": "improved",
+            "text": "Refreshed the entire interface with cleaner typography, crisp icons, smooth hover previews, and rounded menus."
+          }
+        ]
+      }
+    ]
+  }
+]

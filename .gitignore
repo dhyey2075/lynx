@@ -1,0 +1,30 @@
+# Build artifacts
+/target
+/crates/app/node_modules
+/crates/app/dist
+/crates/app/src-tauri/target
+/crates/app/src-tauri/gen
+*.exe
+*.dll
+*.msi
+*.pdb
+
+# Local index, database & models
+*.db
+*.db-wal
+*.db-shm
+catalog.lock
+*.onnx
+*.onnx_data
+settings.json
+
+# Evaluation data
+/eval/images
+/eval/refs
+/eval/results.md
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

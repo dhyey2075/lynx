@@ -2,6 +2,11 @@
 
 All notable user-facing changes to **Lynx** are documented here.
 
+## 0.1.5 - 2026-12-26
+
+### New
+- **macOS support (Apple Silicon + Metal GPU):** Lynx now builds for macOS as a `.dmg` app bundle on GitHub Releases, using Apple Metal GPU acceleration (via CoreML) for fast photo indexing, **Finder** integration, `⌘ K` search shortcut, and standard macOS app data paths.
+
 ## 0.1.4 - 2026-12-26
 
 ### New

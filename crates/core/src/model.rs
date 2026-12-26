@@ -132,7 +132,8 @@ pub struct VisionEncoder {
 
 impl VisionEncoder {
     /// Load the vision encoder.
-    /// When `use_cpu` is false, requires CUDA execution provider with NO silent CPU fallback.
+    /// When `use_cpu` is false, requires GPU acceleration (CUDA on Windows/Linux, CoreML Metal on macOS)
+    /// with NO silent CPU fallback.
     pub fn load(models_dir: &Path, manifest: &Manifest, use_cpu: bool) -> Result<Self> {
         let model_path = manifest.vision_path(models_dir);
         if !model_path.is_file() {
@@ -165,10 +166,35 @@ impl VisionEncoder {
                     })?;
                 "CUDA".to_string()
             }
-            #[cfg(not(feature = "cuda"))]
+            #[cfg(all(feature = "coreml", not(feature = "cuda")))]
+            {
+                use ort::ep::coreml::{ComputeUnits, CoreML, ModelFormat};
+                use ort::ep::ExecutionProvider;
+                if !CoreML::is_available().unwrap_or(false) {
+                    bail!(
+                        "CoreML (Metal GPU) execution provider is not available on this system. Pass --cpu explicitly to run on CPU."
+                    );
+                }
+                let cache_dir = models_dir.join("coreml_cache");
+                let _ = std::fs::create_dir_all(&cache_dir);
+                let coreml_ep = CoreML::default()
+                    .with_compute_units(ComputeUnits::CPUAndGPU)
+                    .with_model_format(ModelFormat::MLProgram)
+                    .with_low_precision_accumulation_on_gpu(true)
+                    .with_model_cache_dir(cache_dir.display());
+                builder = builder
+                    .with_execution_providers([coreml_ep.build().error_on_failure()])
+                    .map_err(|e| {
+                        anyhow!(
+                            "Failed to register CoreML (Metal GPU) execution provider (refusing silent CPU fallback). Pass --cpu to run on CPU explicitly. Details: {e}"
+                        )
+                    })?;
+                "CoreML (Metal)".to_string()
+            }
+            #[cfg(all(not(feature = "cuda"), not(feature = "coreml")))]
             {
                 bail!(
-                    "This binary was built without the `cuda` feature. Rebuild `cli` with CUDA enabled or pass --cpu explicitly."
+                    "This binary was built without a GPU execution provider (`cuda` or `coreml`). Pass --cpu explicitly."
                 );
             }
         };

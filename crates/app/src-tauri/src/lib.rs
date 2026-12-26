@@ -889,7 +889,14 @@ fn open_image(state: State<'_, AppState>, id: i64) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Failed to open image: {e}"))?;
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open image: {e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         Command::new("xdg-open")
             .arg(&path)
@@ -919,7 +926,14 @@ fn reveal_image(state: State<'_, AppState>, id: i64) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Failed to reveal file in Explorer: {e}"))?;
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .args(["-R", &path])
+            .spawn()
+            .map_err(|e| format!("Failed to reveal file in Finder: {e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let parent = std::path::Path::new(&path)
             .parent()
@@ -936,19 +950,22 @@ fn find_cli_exe() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let candidates = if cfg!(windows) {
-            [
-                dir.join("resources").join("lynx-cli.exe"),
-                dir.join("lynx-cli.exe"),
-                dir.join("imgsearch-cli.exe"),
-            ]
+        let mut candidates = Vec::new();
+        if cfg!(windows) {
+            candidates.push(dir.join("resources").join("lynx-cli.exe"));
+            candidates.push(dir.join("lynx-cli.exe"));
+            candidates.push(dir.join("imgsearch-cli.exe"));
         } else {
-            [
-                dir.join("resources").join("lynx-cli"),
-                dir.join("lynx-cli"),
-                dir.join("imgsearch-cli"),
-            ]
-        };
+            if cfg!(target_os = "macos")
+                && let Some(contents_dir) = dir.parent()
+            {
+                candidates.push(contents_dir.join("Resources").join("resources").join("lynx-cli"));
+                candidates.push(contents_dir.join("Resources").join("lynx-cli"));
+            }
+            candidates.push(dir.join("resources").join("lynx-cli"));
+            candidates.push(dir.join("lynx-cli"));
+            candidates.push(dir.join("imgsearch-cli"));
+        }
         for candidate in candidates {
             if candidate.is_file() {
                 return Some(candidate);
@@ -1157,7 +1174,10 @@ fn spawn_index_job(
                                 .unwrap_or("Indexing failed");
                             prog.message = msg.to_string();
                             let low = msg.to_ascii_lowercase();
-                            prog.can_retry_cpu = !use_cpu && low.contains("cuda");
+                            prog.can_retry_cpu = !use_cpu
+                                && (low.contains("cuda")
+                                    || low.contains("coreml")
+                                    || low.contains("metal"));
                         }
                         _ => {}
                     }
@@ -1204,7 +1224,9 @@ fn spawn_index_job(
                 } else {
                     stderr_text.trim().to_string()
                 };
-                prog.can_retry_cpu = !use_cpu && prog.message.to_ascii_lowercase().contains("cuda");
+                let low = prog.message.to_ascii_lowercase();
+                prog.can_retry_cpu = !use_cpu
+                    && (low.contains("cuda") || low.contains("coreml") || low.contains("metal"));
             }
         }
 
@@ -1467,7 +1489,8 @@ async fn install_app_update(
     expected_size: Option<u64>,
 ) -> Result<(), String> {
     let app_for_emit = app.clone();
-    let dest = std::env::temp_dir().join(format!("Lynx-update-v{latest_version}.exe"));
+    let ext = if cfg!(target_os = "macos") { "dmg" } else { "exe" };
+    let dest = std::env::temp_dir().join(format!("Lynx-update-v{latest_version}.{ext}"));
     let dest_for_dl = dest.clone();
 
     let dl_res = tauri::async_runtime::spawn_blocking(move || {
@@ -1548,9 +1571,18 @@ async fn install_app_update(
         app.exit(0);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        return Err("Automatic silent install is only supported on Windows.".to_string());
+        Command::new("open")
+            .arg(&dest)
+            .spawn()
+            .map_err(|e| format!("Failed to open downloaded DMG: {e}"))?;
+        app.exit(0);
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        return Err("Automatic install is only supported on Windows and macOS.".to_string());
     }
 
     #[allow(unreachable_code)]

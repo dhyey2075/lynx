@@ -39,14 +39,18 @@ impl IndexPaths {
             return Ok(base.join("lynx"));
         }
         if let Some(home) = std::env::var_os("HOME") {
-            let base = PathBuf::from(home).join(".local/share");
+            let base = if cfg!(target_os = "macos") {
+                PathBuf::from(home).join("Library/Application Support")
+            } else {
+                PathBuf::from(home).join(".local/share")
+            };
             let legacy = base.join("imgsearch");
             if legacy.is_dir() {
                 return Ok(legacy);
             }
             return Ok(base.join("lynx"));
         }
-        Err(anyhow!("Could not determine LOCALAPPDATA directory"))
+        Err(anyhow!("Could not determine application data directory"))
     }
 
     pub fn default_paths() -> Result<Self> {

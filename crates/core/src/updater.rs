@@ -2,7 +2,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const GITHUB_REPO: &str = "dhyey2075/lynx";
@@ -95,20 +95,44 @@ pub fn check_for_update() -> Result<UpdateInfo> {
     let latest_clean = release.tag_name.trim_start_matches(['v', 'V']).to_string();
     let update_available = is_newer_version(CURRENT_VERSION, &latest_clean);
 
-    // Pick the Windows x64 NSIS setup .exe asset.
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| {
-            let low = a.name.to_ascii_lowercase();
-            low.ends_with(".exe") && low.contains("setup")
-        })
-        .or_else(|| {
-            release
-                .assets
-                .iter()
-                .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-        });
+    // Pick the platform-appropriate installer asset (.exe on Windows, .dmg on macOS).
+    let asset = if cfg!(target_os = "macos") {
+        let arch_match = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        };
+        release
+            .assets
+            .iter()
+            .find(|a| {
+                let low = a.name.to_ascii_lowercase();
+                low.ends_with(".dmg")
+                    && (low.contains(arch_match)
+                        || (arch_match == "arm64" && low.contains("aarch64"))
+                        || (arch_match == "x64" && low.contains("x86_64")))
+            })
+            .or_else(|| {
+                release
+                    .assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
+            })
+    } else {
+        release
+            .assets
+            .iter()
+            .find(|a| {
+                let low = a.name.to_ascii_lowercase();
+                low.ends_with(".exe") && low.contains("setup")
+            })
+            .or_else(|| {
+                release
+                    .assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+            })
+    };
 
     Ok(UpdateInfo {
         current_version: CURRENT_VERSION.to_string(),
@@ -153,7 +177,7 @@ where
         .filter(|&n| n > 0)
         .unwrap_or(expected_size);
 
-    let tmp_path = dest_path.with_extension("exe.part");
+    let tmp_path = PathBuf::from(format!("{}.part", dest_path.display()));
     let mut reader = resp.into_body().into_reader();
     let mut file = File::create(&tmp_path)
         .with_context(|| format!("Failed to create temp installer {}", tmp_path.display()))?;

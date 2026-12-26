@@ -645,7 +645,9 @@ impl LynxMcp {
             }
             #[cfg(windows)]
             Command::new("cmd").args(["/C", "start", "", &path]).spawn()?;
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            Command::new("open").arg(&path).spawn()?;
+            #[cfg(all(not(windows), not(target_os = "macos")))]
             Command::new("xdg-open").arg(&path).spawn()?;
             Ok(serde_json::json!({ "opened": path }))
         })
@@ -678,7 +680,11 @@ impl LynxMcp {
                     .raw_arg(format!("/select,\"{escaped}\""))
                     .spawn()?;
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open").args(["-R", &path]).spawn()?;
+            }
+            #[cfg(all(not(windows), not(target_os = "macos")))]
             {
                 let parent = std::path::Path::new(&path)
                     .parent()

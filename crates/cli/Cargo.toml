@@ -10,8 +10,7 @@ name = "lynx-cli"
 path = "src/main.rs"
 
 [features]
-default = ["cuda"]
-cuda = ["core/cuda"]
+default = []
 
 [dependencies]
 anyhow.workspace = true
@@ -24,4 +23,9 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-core = { path = "../core", features = [] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core = { path = "../core", default-features = false, features = ["coreml"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+core = { path = "../core", default-features = false, features = ["cuda"] }

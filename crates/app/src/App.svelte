@@ -40,6 +40,7 @@
   const SEEN_VERSION_KEY = "imgsearch-last-seen-version";
 
   const isWindows = navigator.userAgent.toLowerCase().includes("win");
+  const isMac = navigator.userAgent.toLowerCase().includes("mac");
   const thumbUrl = (id) =>
     isWindows ? `http://thumb.localhost/${id}` : `thumb://localhost/${id}`;
 
@@ -730,7 +731,7 @@
           <kbd
             class="pointer-events-none hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
           >
-            Ctrl K
+            {isMac ? "⌘ K" : "Ctrl K"}
           </kbd>
         {/if}
       </div>
@@ -823,7 +824,9 @@
       <button
         type="button"
         onclick={() => toggleGpuMode(true)}
-        title="GPU mode: CUDA indexing and optional Gemma filter extraction"
+        title={isMac
+          ? "GPU mode: Apple Metal acceleration (CoreML) and optional Gemma filter extraction"
+          : "GPU mode: CUDA indexing and optional Gemma filter extraction"}
         class={cn(
           "inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-all cursor-pointer",
           status.gpu_mode
@@ -902,7 +905,7 @@
           <div class="flex items-center justify-between px-2.5 py-1.5 text-[11px] text-muted-foreground">
             <span>Compute mode</span>
             <span class="font-medium text-foreground">
-              {status.gpu_mode ? "GPU (CUDA)" : "CPU"}
+              {status.gpu_mode ? (isMac ? "GPU (Metal)" : "GPU (CUDA)") : "CPU"}
             </span>
           </div>
         </div>
@@ -1408,7 +1411,7 @@
       class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent hover:text-accent-foreground cursor-pointer"
     >
       <FolderOpen class="h-3.5 w-3.5 text-muted-foreground" />
-      <span>Show in Explorer</span>
+      <span>{isMac ? "Show in Finder" : "Show in Explorer"}</span>
     </button>
     <div class="my-1 h-px bg-border"></div>
     <button

@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [features]
 default = []
 cuda = ["ort/cuda"]
+coreml = ["ort/coreml"]
 
 [dependencies]
 anyhow.workspace = true

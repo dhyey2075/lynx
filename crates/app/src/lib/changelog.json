@@ -1,5 +1,28 @@
 [
   {
+    "version": "0.1.5",
+    "date": "2026-12-26",
+    "previousVersion": "0.1.4",
+    "highlights": [
+      "Lynx now supports macOS (Apple Silicon) with Metal GPU acceleration and automated .dmg releases."
+    ],
+    "sections": [
+      {
+        "title": "macOS Support",
+        "items": [
+          {
+            "type": "new",
+            "text": "Added Apple Silicon macOS builds packaged as a .dmg installer on GitHub Releases, with Metal GPU acceleration for fast indexing, Finder integration, and Cmd+K search shortcut."
+          },
+          {
+            "type": "improved",
+            "text": "Update checks now automatically pick the right installer for your platform (.exe on Windows, .dmg on macOS)."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.4",
     "date": "2026-12-26",
     "previousVersion": "0.1.3",

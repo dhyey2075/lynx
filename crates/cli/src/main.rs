@@ -12,7 +12,8 @@ use imgsearch_core::indexer::IndexEvent;
 use imgsearch_core::paths::{normalize_path, normalize_path_lexical};
 use imgsearch_core::{
     DownloadProgress, IndexOptions, IndexPaths, IndexSummary, Manifest, Store, TextEncoder,
-    VectorIndex, WriterLock, backfill_missing_metadata, check_for_update, index_files, index_root,
+    VectorIndex, VisionEncoder, WriterLock, backfill_missing_metadata, check_for_update,
+    encode_query_image, index_files, index_root,
 };
 
 #[derive(Parser)]
@@ -100,6 +101,32 @@ enum Commands {
         /// Number of results to return
         #[arg(long, default_value_t = 10)]
         top: usize,
+    },
+
+    /// Find visually similar indexed images using a photo file or an indexed photo ID
+    SearchImage {
+        /// Path to a query image file on disk
+        file: Option<PathBuf>,
+
+        /// Numeric ID of an already-indexed photo (instant lookup, no model load)
+        #[arg(long)]
+        id: Option<i64>,
+
+        /// Number of results to return
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+
+        /// Encode the query image on CPU instead of CUDA
+        #[arg(long)]
+        cpu: bool,
+
+        /// Include the query photo itself when searching by --id
+        #[arg(long)]
+        include_self: bool,
+
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Show index status, roots, model info, and database size
@@ -206,6 +233,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Commands::Search { query, top } => cmd_search(&paths, &manifest, &query, top),
+        Commands::SearchImage {
+            file,
+            id,
+            top,
+            cpu,
+            include_self,
+            json,
+        } => cmd_search_image(&paths, &manifest, file, id, top, cpu, include_self, json),
         Commands::Status => cmd_status(&paths, &manifest),
         Commands::Remove { folder } => cmd_remove(&paths, folder),
         Commands::DownloadModel => cmd_download_model(&paths, &manifest),
@@ -587,6 +622,114 @@ fn cmd_search(paths: &IndexPaths, manifest: &Manifest, query: &str, top: usize) 
         encode_ms,
         search_ms,
         encoder.provider()
+    );
+    for (i, hit) in hits.iter().enumerate() {
+        println!("{:>3}. [{:.4}] {}", i + 1, hit.score, hit.path);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_search_image(
+    paths: &IndexPaths,
+    manifest: &Manifest,
+    file: Option<PathBuf>,
+    photo_id: Option<i64>,
+    top: usize,
+    use_cpu: bool,
+    include_self: bool,
+    json_out: bool,
+) -> Result<()> {
+    if !paths.db.is_file() {
+        bail!(
+            "No index found at {}. Run `lynx-cli index \"<folder>\"` first.",
+            paths.db.display()
+        );
+    }
+    if file.is_some() == photo_id.is_some() {
+        bail!("Provide either an image file path OR --id <PHOTO_ID> (not both or neither).");
+    }
+
+    let store = Store::open_read_only(&paths.db)?;
+    let index = VectorIndex::load(&store)?;
+    if index.is_empty() {
+        if json_out {
+            emit_json(serde_json::json!({ "hits": [], "indexed_count": 0 }));
+        } else {
+            println!("Index is empty. Run `lynx-cli index \"<folder>\"` to add images.");
+        }
+        return Ok(());
+    }
+
+    let total_t0 = Instant::now();
+    let (q_vec, encode_ms, provider, exclude_id, mode, query_label) = match (photo_id, file) {
+        (Some(id), None) => {
+            let e_t0 = Instant::now();
+            let vec = index
+                .get_vector_by_id(id)
+                .or_else(|| store.get_embedding_by_id(id, manifest.dim).ok().flatten())
+                .ok_or_else(|| anyhow::anyhow!("Indexed photo id={id} not found or has no embedding."))?;
+            let enc_ms = e_t0.elapsed().as_secs_f64() * 1000.0;
+            let ex = if include_self { None } else { Some(id) };
+            let label = store
+                .get_image_path_by_id(id)?
+                .unwrap_or_else(|| format!("id:{id}"));
+            (vec, enc_ms, "index".to_string(), ex, "image_id", label)
+        }
+        (None, Some(img_path)) => {
+            if !img_path.is_file() {
+                bail!("Query image not found: {}", img_path.display());
+            }
+            if !manifest.vision_path(&paths.models_dir).is_file() {
+                if !json_out {
+                    println!(
+                        "Vision model {} missing; downloading...",
+                        manifest.files.vision.filename
+                    );
+                    download_with_progress(|cb| manifest.ensure_vision_files(&paths.models_dir, |p| cb(p)))?;
+                } else {
+                    manifest.ensure_vision_files(&paths.models_dir, |_| {})?;
+                }
+            }
+            let mut vision = VisionEncoder::load(&paths.models_dir, manifest, use_cpu)?;
+            let prov = vision.provider().to_string();
+            let e_t0 = Instant::now();
+            let (vec, _thumb) = encode_query_image(&img_path, manifest, &mut vision)?;
+            let enc_ms = e_t0.elapsed().as_secs_f64() * 1000.0;
+            let label = img_path.display().to_string();
+            (vec, enc_ms, prov, None, "image_file", label)
+        }
+        _ => unreachable!(),
+    };
+
+    let s_t0 = Instant::now();
+    let ranked = index.search_top_k_filtered_excluding(&q_vec, top, None, exclude_id)?;
+    let hits = VectorIndex::resolve_hits(&store, ranked)?;
+    let search_ms = s_t0.elapsed().as_secs_f64() * 1000.0;
+    let query_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
+
+    if json_out {
+        emit_json(serde_json::json!({
+            "mode": mode,
+            "query": query_label,
+            "hits": hits,
+            "indexed_count": index.len(),
+            "query_ms": query_ms,
+            "encode_ms": encode_ms,
+            "search_ms": search_ms,
+            "provider": provider,
+        }));
+        return Ok(());
+    }
+
+    println!(
+        "{} similar result(s) from {} indexed images (mode={}, encode={:.1}ms, search={:.1}ms, provider={})",
+        hits.len(),
+        index.len(),
+        mode,
+        encode_ms,
+        search_ms,
+        provider
     );
     for (i, hit) in hits.iter().enumerate() {
         println!("{:>3}. [{:.4}] {}", i + 1, hit.score, hit.path);

@@ -9,8 +9,9 @@ use tauri::{Emitter, Manager, State};
 
 use imgsearch_core::{
     ExtractedFilters, IndexPaths, Manifest, Store, TextEncoder, UpdateDownloadProgress, UpdateInfo,
-    VectorIndex, backfill_missing_metadata, check_for_update, detect_gemma_model, download_update,
-    extract_filters_with_gemma, ground_filters_with_catalog, warmup_gemma_model,
+    VectorIndex, VisionEncoder, backfill_missing_metadata, check_for_update, detect_gemma_model,
+    download_update, encode_query_image, extract_filters_with_gemma, ground_filters_with_catalog,
+    warmup_gemma_model,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -18,6 +19,8 @@ struct AppSettings {
     gpu_mode: bool,
     #[serde(default)]
     llm_filters: bool,
+    #[serde(default)]
+    onboarding_completed: bool,
 }
 
 impl AppSettings {
@@ -102,6 +105,7 @@ pub struct AppStatus {
     pub gpu_mode: bool,
     pub llm_filters: bool,
     pub llm_model: Option<String>,
+    pub onboarding_completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -133,6 +137,36 @@ pub struct UiSearchResponse {
 struct LoadedEngine {
     encoder: TextEncoder,
     vectors: VectorIndex,
+    vision: Option<VisionEncoder>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UiImageSearchResponse {
+    pub hits: Vec<UiSearchHit>,
+    pub query_ms: f64,
+    pub encode_ms: f64,
+    pub search_ms: f64,
+    pub indexed_count: usize,
+    pub provider: String,
+    pub query_label: String,
+    pub query_photo_id: Option<i64>,
+    pub query_thumb_data_url: Option<String>,
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -207,7 +241,7 @@ fn spawn_loader(app_handle: tauri::AppHandle, state_inner: Arc<Mutex<InnerState>
             st.status.index_present = false;
             st.status.model_present = model_present;
             st.status.missing_files = missing_files;
-            st.status.message = Some("No index found yet. Run the CLI indexer first.".to_string());
+            st.status.message = Some("No index found yet. Choose a photos folder to start indexing.".to_string());
             let snapshot = st.status.clone();
             drop(st);
             let _ = app_handle.emit("app-status", snapshot);
@@ -244,7 +278,7 @@ fn spawn_loader(app_handle: tauri::AppHandle, state_inner: Arc<Mutex<InnerState>
             let vectors = VectorIndex::load(&store)?;
             let failed = store.stats(&paths.db).map(|s| s.failed_count).unwrap_or(0);
             let encoder = TextEncoder::load(&paths.models_dir, &manifest)?;
-            Ok((LoadedEngine { encoder, vectors }, failed))
+            Ok((LoadedEngine { encoder, vectors, vision: None }, failed))
         })();
 
         let llm_model = detect_gemma_model().ok().flatten();
@@ -265,6 +299,11 @@ fn spawn_loader(app_handle: tauri::AppHandle, state_inner: Arc<Mutex<InnerState>
                 st.status.provider = provider;
                 st.status.llm_model = llm_model;
                 st.status.download_file = None;
+                st.status.onboarding_completed = true;
+                if !st.settings.onboarding_completed {
+                    st.settings.onboarding_completed = true;
+                    let _ = st.settings.save(&paths);
+                }
                 st.engine = Some(engine);
             }
             Err(err) => {
@@ -298,6 +337,22 @@ fn spawn_warmup(model: String) {
     std::thread::spawn(move || {
         let _ = warmup_gemma_model(&model);
     });
+}
+
+#[tauri::command]
+fn mark_onboarding_completed(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppStatus, String> {
+    let paths = state.paths.clone();
+    let mut st = state.inner.lock().map_err(|_| "State lock poisoned".to_string())?;
+    st.settings.onboarding_completed = true;
+    st.settings.save(&paths)?;
+    st.status.onboarding_completed = true;
+    let snapshot = st.status.clone();
+    drop(st);
+    let _ = app.emit("app-status", snapshot.clone());
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -572,6 +627,248 @@ async fn search(
     })
     .await
     .map_err(|e| format!("Search task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn search_by_image_id(
+    state: State<'_, AppState>,
+    id: i64,
+    top: Option<usize>,
+    include_self: Option<bool>,
+) -> Result<UiImageSearchResponse, String> {
+    let top_k = top.unwrap_or(50).clamp(1, 200);
+    let paths = state.paths.clone();
+    let manifest = state.manifest.clone();
+    let inner = state.inner.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let total_t0 = Instant::now();
+        let store = Store::open_read_only(&paths.db).map_err(|e| format!("{e:#}"))?;
+        let label = store
+            .get_image_path_by_id(id)
+            .map_err(|e| format!("{e:#}"))?
+            .map(|p| {
+                std::path::Path::new(&p)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or(p)
+            })
+            .unwrap_or_else(|| format!("Photo #{id}"));
+
+        let mut st = inner.lock().map_err(|_| "State lock poisoned".to_string())?;
+        let Some(engine) = st.engine.as_mut() else {
+            return Err("Search engine is not ready yet".to_string());
+        };
+        let reloaded_count = match engine.vectors.reload_if_changed(&store) {
+            Ok(true) => Some(engine.vectors.len()),
+            _ => None,
+        };
+
+        let e_t0 = Instant::now();
+        let q_vec = engine
+            .vectors
+            .get_vector_by_id(id)
+            .or_else(|| store.get_embedding_by_id(id, manifest.dim).ok().flatten())
+            .ok_or_else(|| "Selected photo has no indexed embedding.".to_string())?;
+        let encode_ms = e_t0.elapsed().as_secs_f64() * 1000.0;
+
+        let exclude = if include_self.unwrap_or(false) { None } else { Some(id) };
+        let s_t0 = Instant::now();
+        let ranked = engine
+            .vectors
+            .search_top_k_filtered_excluding(&q_vec, top_k, None, exclude)
+            .map_err(|e| format!("{e:#}"))?;
+        let search_ms = s_t0.elapsed().as_secs_f64() * 1000.0;
+        let indexed_count = engine.vectors.len();
+        if let Some(rc) = reloaded_count {
+            st.status.indexed_count = rc;
+        }
+        drop(st);
+
+        let hits = VectorIndex::resolve_hits(&store, ranked).map_err(|e| format!("{e:#}"))?;
+        let ui_hits = hits
+            .into_iter()
+            .map(|h| UiSearchHit {
+                id: h.id,
+                filename: h.filename,
+                exists: std::path::Path::new(&h.path).is_file(),
+                taken_at: h.taken_at,
+                location_name: h.location_name,
+                camera_model: h.camera_model,
+                score: h.score,
+                match_pct: None,
+            })
+            .collect();
+
+        Ok(UiImageSearchResponse {
+            hits: ui_hits,
+            query_ms: total_t0.elapsed().as_secs_f64() * 1000.0,
+            encode_ms,
+            search_ms,
+            indexed_count,
+            provider: "Index".to_string(),
+            query_label: label,
+            query_photo_id: Some(id),
+            query_thumb_data_url: None,
+        })
+    })
+    .await
+    .map_err(|e| format!("Image search failed: {e}"))?
+}
+
+async fn run_image_file_search(
+    app: tauri::AppHandle,
+    paths: IndexPaths,
+    manifest: Manifest,
+    inner: Arc<Mutex<InnerState>>,
+    img_path: PathBuf,
+    top_k: usize,
+) -> Result<UiImageSearchResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let total_t0 = Instant::now();
+        if !img_path.is_file() {
+            return Err(format!("Image file not found: {}", img_path.display()));
+        }
+        let label = img_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| img_path.display().to_string());
+
+        // Download vision model on first external-image search if not already present.
+        if !manifest.vision_path(&paths.models_dir).is_file() {
+            let app_cb = app.clone();
+            manifest
+                .ensure_vision_files(&paths.models_dir, |prog| {
+                    let _ = app_cb.emit(
+                        "vision-download",
+                        serde_json::json!({
+                            "file": prog.file,
+                            "downloaded": prog.downloaded,
+                            "total": prog.total,
+                            "stage": prog.stage,
+                        }),
+                    );
+                })
+                .map_err(|e| format!("Failed to download vision model: {e:#}"))?;
+        }
+
+        let store = Store::open_read_only(&paths.db).map_err(|e| format!("{e:#}"))?;
+
+        let mut st = inner.lock().map_err(|_| "State lock poisoned".to_string())?;
+        let Some(engine) = st.engine.as_mut() else {
+            return Err("Search engine is not ready yet".to_string());
+        };
+        let reloaded_count = match engine.vectors.reload_if_changed(&store) {
+            Ok(true) => Some(engine.vectors.len()),
+            _ => None,
+        };
+        if engine.vision.is_none() {
+            let v = VisionEncoder::load(&paths.models_dir, &manifest, true)
+                .map_err(|e| format!("Failed to load vision model: {e:#}"))?;
+            engine.vision = Some(v);
+        }
+
+        let e_t0 = Instant::now();
+        let vision = engine.vision.as_mut().unwrap();
+        let (q_vec, thumb_bytes) =
+            encode_query_image(&img_path, &manifest, vision).map_err(|e| format!("{e:#}"))?;
+        let encode_ms = e_t0.elapsed().as_secs_f64() * 1000.0;
+        let provider = vision.provider().to_string();
+
+        let s_t0 = Instant::now();
+        let ranked = engine
+            .vectors
+            .search_top_k_filtered_excluding(&q_vec, top_k, None, None)
+            .map_err(|e| format!("{e:#}"))?;
+        let search_ms = s_t0.elapsed().as_secs_f64() * 1000.0;
+        let indexed_count = engine.vectors.len();
+        if let Some(rc) = reloaded_count {
+            st.status.indexed_count = rc;
+        }
+        drop(st);
+
+        let hits = VectorIndex::resolve_hits(&store, ranked).map_err(|e| format!("{e:#}"))?;
+        let ui_hits = hits
+            .into_iter()
+            .map(|h| UiSearchHit {
+                id: h.id,
+                filename: h.filename,
+                exists: std::path::Path::new(&h.path).is_file(),
+                taken_at: h.taken_at,
+                location_name: h.location_name,
+                camera_model: h.camera_model,
+                score: h.score,
+                match_pct: None,
+            })
+            .collect();
+
+        let thumb_url = format!("data:image/jpeg;base64,{}", encode_base64(&thumb_bytes));
+        Ok(UiImageSearchResponse {
+            hits: ui_hits,
+            query_ms: total_t0.elapsed().as_secs_f64() * 1000.0,
+            encode_ms,
+            search_ms,
+            indexed_count,
+            provider,
+            query_label: label,
+            query_photo_id: None,
+            query_thumb_data_url: Some(thumb_url),
+        })
+    })
+    .await
+    .map_err(|e| format!("Image search failed: {e}"))?
+}
+
+#[tauri::command]
+async fn search_by_image_path(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    top: Option<usize>,
+) -> Result<UiImageSearchResponse, String> {
+    let img_path = PathBuf::from(path.trim());
+    let top_k = top.unwrap_or(50).clamp(1, 200);
+    run_image_file_search(
+        app,
+        state.paths.clone(),
+        state.manifest.clone(),
+        state.inner.clone(),
+        img_path,
+        top_k,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn pick_and_search_image(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    top: Option<usize>,
+) -> Result<Option<UiImageSearchResponse>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Choose an image to find similar photos")
+            .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "gif"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("Dialog failed: {e}"))?;
+
+    let Some(img_path) = picked else {
+        return Ok(None);
+    };
+
+    let top_k = top.unwrap_or(50).clamp(1, 200);
+    run_image_file_search(
+        app,
+        state.paths.clone(),
+        state.manifest.clone(),
+        state.inner.clone(),
+        img_path,
+        top_k,
+    )
+    .await
+    .map(Some)
 }
 
 #[tauri::command]
@@ -958,6 +1255,13 @@ async fn pick_and_index_folder(
     };
 
     let folder_str = folder.to_string_lossy().into_owned();
+    if let Ok(mut st) = state.inner.lock()
+        && !st.settings.onboarding_completed
+    {
+        st.settings.onboarding_completed = true;
+        let _ = st.settings.save(&state.paths);
+        st.status.onboarding_completed = true;
+    }
     let use_cpu_effective = match use_cpu {
         Some(v) => v,
         None => !state
@@ -1052,6 +1356,13 @@ async fn pick_and_index_images(
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
+    if let Ok(mut st) = state.inner.lock()
+        && !st.settings.onboarding_completed
+    {
+        st.settings.onboarding_completed = true;
+        let _ = st.settings.save(&state.paths);
+        st.status.onboarding_completed = true;
+    }
     let use_cpu_effective = match use_cpu {
         Some(v) => v,
         None => !state
@@ -1316,6 +1627,7 @@ pub fn run() {
     let paths = resolve_index_paths().expect("Failed to resolve index directory");
     let manifest = Manifest::load_default().expect("Failed to load model manifest");
     let settings = AppSettings::load(&paths);
+    let index_present_init = paths.db.is_file();
     let initial_status = AppStatus {
         state: "loading".to_string(),
         message: Some("Loading model and vectors...".to_string()),
@@ -1327,13 +1639,14 @@ pub fn run() {
         model_id: manifest.model_id.clone(),
         missing_files: Vec::new(),
         model_present: manifest.text_files_present(&paths.models_dir),
-        index_present: paths.db.is_file(),
+        index_present: index_present_init,
         download_file: None,
         download_bytes: 0,
         download_total: 0,
         gpu_mode: settings.gpu_mode,
         llm_filters: settings.gpu_mode && settings.llm_filters,
         llm_model: None,
+        onboarding_completed: settings.onboarding_completed || index_present_init,
     };
 
     let inner = Arc::new(Mutex::new(InnerState {
@@ -1390,9 +1703,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            mark_onboarding_completed,
             set_gpu_mode,
             set_llm_filters,
             search,
+            search_by_image_id,
+            search_by_image_path,
+            pick_and_search_image,
             open_image,
             reveal_image,
             download_model,

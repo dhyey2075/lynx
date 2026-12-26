@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.1.4",
+    "date": "2026-12-26",
+    "previousVersion": "0.1.3",
+    "highlights": [
+      "Search for visually similar photos using any image from your PC or right from your search results."
+    ],
+    "sections": [
+      {
+        "title": "First-Run Experience",
+        "items": [
+          {
+            "type": "new",
+            "text": "When opening Lynx for the first time, it now prompts you to pick your photos folder right away and starts indexing automatically (including one-time model setup)."
+          }
+        ]
+      },
+      {
+        "title": "Image-to-Image Search",
+        "items": [
+          {
+            "type": "new",
+            "text": "Click the upload icon inside the search bar, or drag and drop any photo into the window, to find visually similar matches in your library with a preview thumbnail right above the results."
+          },
+          {
+            "type": "new",
+            "text": "Right-click any photo in the results grid and choose Find similar photos for instant matches without re-processing the image."
+          },
+          {
+            "type": "new",
+            "text": "Added matching CLI (lynx-cli search-image) and local MCP (search_similar_images) support with optional date, location, and camera filters."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.3",
     "date": "2026-12-26",
     "previousVersion": "0.1.2",

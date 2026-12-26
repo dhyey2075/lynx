@@ -2,6 +2,12 @@
 
 All notable user-facing changes to **Lynx** are documented here.
 
+## 0.1.4 - 2026-12-26
+
+### New
+- **Image-to-image search:** Find visually similar photos using any photo file or an existing result. Click the upload icon inside the search bar, drag and drop a photo right into the window, or right-click any photo in the grid and choose **Find similar photos** for instant matches. Also available in the CLI (`lynx-cli search-image`) and local MCP server (`search_similar_images`).
+- **Automatic first-run setup:** When opening Lynx for the first time with no photos indexed yet, Lynx welcomes you, asks for your photos folder right away, and starts indexing automatically (including one-time model setup).
+
 ## 0.1.3 — 2026-12-26
 
 ### New

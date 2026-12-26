@@ -18,7 +18,7 @@ pub use manifest::{DownloadProgress, Manifest, ModelFileEntry, ModelFiles};
 pub use metadata::ImageMetadata;
 pub use model::{TextEncoder, VisionEncoder};
 pub use paths::IndexPaths;
-pub use search::{SearchHit, SearchResult, VectorIndex};
+pub use search::{SearchHit, SearchResult, VectorIndex, encode_query_image};
 pub use store::{IndexStats, RootInfo, Store, WriterLock};
 pub use updater::{
     UpdateDownloadProgress, UpdateInfo, check_for_update, download_update, is_newer_version,

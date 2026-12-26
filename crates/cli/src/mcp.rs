@@ -12,8 +12,9 @@ use std::time::Instant;
 use imgsearch_core::paths::{normalize_path, normalize_path_lexical};
 use imgsearch_core::{
     ExtractedFilters, IndexOptions, IndexPaths, Manifest, Store, TextEncoder, VectorIndex,
-    WriterLock, backfill_missing_metadata, check_for_update, detect_gemma_model,
-    extract_filters_with_gemma, ground_filters_with_catalog, index_files, index_root,
+    VisionEncoder, WriterLock, backfill_missing_metadata, check_for_update, detect_gemma_model,
+    encode_query_image, extract_filters_with_gemma, ground_filters_with_catalog, index_files,
+    index_root,
 };
 
 struct SearchEngine {
@@ -44,6 +45,28 @@ pub struct SearchPhotosArgs {
     pub camera: Option<String>,
     /// Set true to extract date/location/camera filters via local Ollama Gemma (requires GPU/Ollama). Default false for instant search.
     pub use_llm_filters: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SearchSimilarImagesArgs {
+    /// Absolute path to a query image file on disk. Provide either image_path or photo_id.
+    pub image_path: Option<String>,
+    /// Numeric ID of an already-indexed photo to find similar images for (instant lookup).
+    pub photo_id: Option<i64>,
+    /// Maximum number of results to return (default 20, max 100).
+    pub top: Option<usize>,
+    /// Optional start date filter (YYYY-MM-DD or YYYY).
+    pub date_from: Option<String>,
+    /// Optional end date filter (YYYY-MM-DD or YYYY).
+    pub date_to: Option<String>,
+    /// Optional city, state, or country filter.
+    pub location: Option<String>,
+    /// Optional camera brand or model filter.
+    pub camera: Option<String>,
+    /// Include the query photo itself when searching by photo_id (default false).
+    pub include_self: Option<bool>,
+    /// Explicitly run image encoding on CPU instead of CUDA (for image_path mode).
+    pub cpu: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -248,6 +271,135 @@ impl LynxMcp {
                 "filter_ms": filter_ms,
                 "encode_ms": encode_ms,
                 "search_ms": search_ms,
+            }))
+        })
+        .await
+        .map_err(|e| mcp_err(format!("Task join error: {e}")))?
+        .map_err(|e| mcp_err(format!("{e:#}")))?;
+
+        json_ok(result)
+    }
+
+    #[tool(description = "Find visually similar indexed photos using either an external image file path or an already-indexed photo ID, with optional date, location, or camera filters.")]
+    async fn search_similar_images(
+        &self,
+        Parameters(args): Parameters<SearchSimilarImagesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let paths = self.paths.clone();
+        let manifest = self.manifest.clone();
+        let engine_arc = self.engine.clone();
+
+        let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
+            let img_path = args.image_path.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            if img_path.is_some() == args.photo_id.is_some() {
+                anyhow::bail!("Provide either image_path or photo_id (not both or neither).");
+            }
+            if !paths.db.is_file() {
+                anyhow::bail!("No index found at {}. Run index_folder first.", paths.db.display());
+            }
+
+            let top_k = args.top.unwrap_or(20).clamp(1, 100);
+            let total_t0 = Instant::now();
+            let store = Store::open_read_only(&paths.db)?;
+
+            let filters = ExtractedFilters {
+                date_from: args.date_from.filter(|s| !s.trim().is_empty()),
+                date_to: args.date_to.filter(|s| !s.trim().is_empty()),
+                location: args.location.filter(|s| !s.trim().is_empty()),
+                camera: args.camera.filter(|s| !s.trim().is_empty()),
+                semantic_query: String::new(),
+                llm_model: None,
+            };
+            let candidate_ids = store.query_candidate_ids(&filters)?;
+            let candidate_count = candidate_ids.as_ref().map(|s| s.len());
+
+            let (q_vec, encode_ms, provider, exclude_id, mode, query_label) =
+                match (args.photo_id, img_path) {
+                    (Some(id), None) => {
+                        let e_t0 = Instant::now();
+                        let vec = store
+                            .get_embedding_by_id(id, manifest.dim)?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("Indexed photo id={id} not found or has no embedding.")
+                            })?;
+                        let enc_ms = e_t0.elapsed().as_secs_f64() * 1000.0;
+                        let ex = if args.include_self.unwrap_or(false) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                        let label = store
+                            .get_image_path_by_id(id)?
+                            .unwrap_or_else(|| format!("id:{id}"));
+                        (vec, enc_ms, "index".to_string(), ex, "image_id", label)
+                    }
+                    (None, Some(path_str)) => {
+                        let path = std::path::Path::new(path_str);
+                        if !path.is_file() {
+                            anyhow::bail!("Query image not found: {}", path.display());
+                        }
+                        if !manifest.vision_path(&paths.models_dir).is_file() {
+                            manifest.ensure_vision_files(&paths.models_dir, |_| {})?;
+                        }
+                        let mut vision =
+                            VisionEncoder::load(&paths.models_dir, &manifest, args.cpu.unwrap_or(false))?;
+                        let prov = vision.provider().to_string();
+                        let e_t0 = Instant::now();
+                        let (vec, _thumb) = encode_query_image(path, &manifest, &mut vision)?;
+                        let enc_ms = e_t0.elapsed().as_secs_f64() * 1000.0;
+                        (vec, enc_ms, prov, None, "image_file", path_str.to_string())
+                    }
+                    _ => unreachable!(),
+                };
+
+            let (ranked, search_ms, indexed_count) = {
+                let mut guard = engine_arc
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Engine lock poisoned"))?;
+                if guard.is_none() {
+                    let vectors = VectorIndex::load(&store)?;
+                    let encoder = TextEncoder::load(&paths.models_dir, &manifest)?;
+                    *guard = Some(SearchEngine { encoder, vectors });
+                }
+                let eng = guard.as_mut().unwrap();
+                let _ = eng.vectors.reload_if_changed(&store);
+                let s_t0 = Instant::now();
+                let r = eng.vectors.search_top_k_filtered_excluding(
+                    &q_vec,
+                    top_k,
+                    candidate_ids.as_ref(),
+                    exclude_id,
+                )?;
+                let s_ms = s_t0.elapsed().as_secs_f64() * 1000.0;
+                (r, s_ms, eng.vectors.len())
+            };
+
+            let hits: Vec<serde_json::Value> = VectorIndex::resolve_hits(&store, ranked)?
+                .into_iter()
+                .map(|h| {
+                    serde_json::json!({
+                        "id": h.id,
+                        "path": h.path,
+                        "filename": h.filename,
+                        "score": h.score,
+                        "taken_at": h.taken_at,
+                        "location_name": h.location_name,
+                        "camera_model": h.camera_model,
+                    })
+                })
+                .collect();
+
+            Ok(serde_json::json!({
+                "mode": mode,
+                "query": query_label,
+                "hits": hits,
+                "indexed_count": indexed_count,
+                "candidate_count": candidate_count,
+                "applied_filters": if filters.has_metadata_filters() { Some(&filters) } else { None },
+                "query_ms": total_t0.elapsed().as_secs_f64() * 1000.0,
+                "encode_ms": encode_ms,
+                "search_ms": search_ms,
+                "provider": provider,
             }))
         })
         .await
@@ -549,7 +701,8 @@ impl ServerHandler for LynxMcp {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
             "Local semantic photo search over your personal image folders on Windows. \
 Use get_status to check the library, list_locations to see available places, \
-and search_photos to find photos by natural language or metadata filters.",
+search_photos to find photos by natural language or metadata filters, \
+and search_similar_images to find visually similar photos from an image file or indexed photo ID.",
         )
     }
 }

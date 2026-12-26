@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
     Search,
     Plus,
@@ -24,6 +25,7 @@
     RefreshCw,
     Download,
     Images,
+    Upload,
     Terminal,
     ChevronDown,
     Check,
@@ -148,6 +150,11 @@
   let appliedFilters = $state(null);
   let candidateCount = $state(null);
   let filterWarning = $state("");
+  let imageQuery = $state(null); // { label, photoId, thumbUrl }
+  let isDraggingFile = $state(false);
+  let visionDownloadText = $state("");
+  let unlistenVisionDl = null;
+  let unlistenDragDrop = null;
   let errorToast = $state("");
   let toastTimer = null;
 
@@ -169,7 +176,9 @@
     gpu_mode: false,
     llm_filters: false,
     llm_model: null,
+    onboarding_completed: true,
   });
+  let onboardingTriggered = false;
 
   // Virtualized grid state
   let gridContainer = $state(null);
@@ -321,9 +330,37 @@
     return Math.min(100, Math.round((indexJob.done / indexJob.total) * 100));
   }
 
+  async function maybeStartFirstRunOnboarding(currentStatus) {
+    if (
+      onboardingTriggered ||
+      currentStatus?.state !== "no_index" ||
+      currentStatus?.onboarding_completed ||
+      indexJob?.active
+    ) {
+      return;
+    }
+    onboardingTriggered = true;
+    try {
+      status = await invoke("mark_onboarding_completed");
+    } catch {
+      status.onboarding_completed = true;
+    }
+    // Brief pause so the Welcome screen is visible before opening the folder picker.
+    setTimeout(async () => {
+      if (status.state === "no_index" && !indexJob?.active) {
+        try {
+          await invoke("pick_and_index_folder", { useCpu: !status.gpu_mode });
+        } catch (e) {
+          showToast(String(e));
+        }
+      }
+    }, 300);
+  }
+
   async function refreshStatus() {
     try {
       status = await invoke("status");
+      maybeStartFirstRunOnboarding(status);
     } catch (e) {
       showToast(String(e));
     }
@@ -345,11 +382,97 @@
       appliedFilters = res.applied_filters || null;
       candidateCount = res.candidate_count ?? null;
       filterWarning = res.filter_warning || "";
+      imageQuery = null;
       hasSearched = true;
       status.indexed_count = res.indexed_count;
       status.provider = res.provider;
       if (gridContainer) gridContainer.scrollTop = 0;
       scrollTop = 0;
+    } catch (e) {
+      showToast(String(e));
+    } finally {
+      searching = false;
+    }
+  }
+
+  function applyImageSearchResponse(res) {
+    hits = res.hits;
+    lastQueryMs = res.query_ms;
+    lastFilterMs = 0;
+    appliedFilters = null;
+    candidateCount = null;
+    filterWarning = "";
+    imageQuery = {
+      label: res.query_label,
+      photoId: res.query_photo_id ?? null,
+      thumbUrl: res.query_thumb_data_url || (res.query_photo_id != null ? thumbUrl(res.query_photo_id) : null),
+    };
+    hasSearched = true;
+    status.indexed_count = res.indexed_count;
+    if (gridContainer) gridContainer.scrollTop = 0;
+    scrollTop = 0;
+  }
+
+  const SUPPORTED_IMG_RE = /\.(jpe?g|png|webp|bmp|gif)$/i;
+
+  async function handleDroppedFiles(paths) {
+    if (!paths || paths.length === 0) return;
+    if (status.state !== "ready") {
+      showToast("Wait for the index and search model to finish loading.");
+      return;
+    }
+    if (searching) return;
+    const match = paths.find((p) => SUPPORTED_IMG_RE.test(p));
+    if (!match) {
+      showToast("Drop a supported image file (JPEG, PNG, WebP, BMP, or GIF).");
+      return;
+    }
+    searching = true;
+    visionDownloadText = "";
+    closeMenus();
+    try {
+      const res = await invoke("search_by_image_path", {
+        path: match,
+        top: Number(topK),
+      });
+      applyImageSearchResponse(res);
+    } catch (e) {
+      showToast(String(e));
+    } finally {
+      searching = false;
+      visionDownloadText = "";
+    }
+  }
+
+  async function handleSearchByImageFile() {
+    if (status.state !== "ready" || searching) return;
+    searching = true;
+    visionDownloadText = "";
+    closeMenus();
+    try {
+      const res = await invoke("pick_and_search_image", { top: Number(topK) });
+      if (res) {
+        applyImageSearchResponse(res);
+      }
+    } catch (e) {
+      showToast(String(e));
+    } finally {
+      searching = false;
+      visionDownloadText = "";
+    }
+  }
+
+  async function handleFindSimilar(hit) {
+    if (status.state !== "ready" || searching || !hit) return;
+    searching = true;
+    closeMenus();
+    try {
+      const res = await invoke("search_by_image_id", {
+        id: hit.id,
+        top: Number(topK),
+        includeSelf: false,
+      });
+      applyImageSearchResponse(res);
     } catch (e) {
       showToast(String(e));
     } finally {
@@ -468,6 +591,7 @@
 
     unlistenStatus = await listen("app-status", (event) => {
       status = event.payload;
+      maybeStartFirstRunOnboarding(status);
     });
     unlistenIndex = await listen("index-progress", (event) => {
       indexJob = event.payload;
@@ -478,6 +602,32 @@
         updateInProgress = false;
       }
     });
+    unlistenVisionDl = await listen("vision-download", (event) => {
+      const p = event.payload;
+      if (p?.stage === "done") {
+        visionDownloadText = "";
+      } else if (p?.total > 0) {
+        const pct = Math.min(100, Math.round((p.downloaded / p.total) * 100));
+        visionDownloadText = `Downloading ${p.file} (${pct}%)…`;
+      } else if (p?.file) {
+        visionDownloadText = `Preparing ${p.file}…`;
+      }
+    });
+    try {
+      unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        const kind = event.payload?.type;
+        if (kind === "enter" || kind === "over") {
+          isDraggingFile = true;
+        } else if (kind === "leave") {
+          isDraggingFile = false;
+        } else if (kind === "drop") {
+          isDraggingFile = false;
+          handleDroppedFiles(event.payload.paths);
+        }
+      });
+    } catch {
+      // Ignore if running outside a Tauri webview context.
+    }
     await refreshStatus();
     checkForAppUpdate();
 
@@ -501,6 +651,8 @@
     if (unlistenStatus) unlistenStatus();
     if (unlistenIndex) unlistenIndex();
     if (unlistenUpdate) unlistenUpdate();
+    if (unlistenVisionDl) unlistenVisionDl();
+    if (unlistenDragDrop) unlistenDragDrop();
     if (resizeObserver) resizeObserver.disconnect();
     if (toastTimer) clearTimeout(toastTimer);
     if (mediaQuery) mediaQuery.removeEventListener("change", onMediaChange);
@@ -537,32 +689,51 @@
         bind:value={query}
         onkeydown={onKeydown}
         disabled={status.state !== "ready"}
-        class="h-8.5 w-full rounded-lg border border-input bg-background pl-8.5 pr-16 text-sm text-foreground placeholder:text-muted-foreground/80 shadow-xs transition-colors focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55"
+        class="h-8.5 w-full rounded-lg border border-input bg-background pl-8.5 pr-28 text-sm text-foreground placeholder:text-muted-foreground/80 shadow-xs transition-colors focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55"
       />
-      {#if query}
+      <div class="absolute right-2 flex items-center gap-1">
+        {#if query}
+          <button
+            type="button"
+            aria-label="Clear search"
+            onclick={() => {
+              query = "";
+              searchInputEl?.focus();
+            }}
+            class="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
+        {/if}
         <button
           type="button"
-          aria-label="Clear search"
-          onclick={() => {
-            query = "";
-            searchInputEl?.focus();
-          }}
-          class="absolute right-10 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          aria-label="Upload image to search"
+          title="Upload or drop an image to find visually similar photos"
+          disabled={status.state !== "ready" || searching}
+          onclick={handleSearchByImageFile}
+          class={cn(
+            "rounded p-1 transition-colors cursor-pointer disabled:pointer-events-none disabled:opacity-45",
+            imageQuery
+              ? "bg-primary/15 text-primary hover:bg-primary/20"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          )}
         >
-          <X class="h-3.5 w-3.5" />
+          <Upload class="h-3.5 w-3.5" />
         </button>
-        <kbd
-          class="pointer-events-none absolute right-2 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
-        >
-          ↵
-        </kbd>
-      {:else}
-        <kbd
-          class="pointer-events-none absolute right-2 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
-        >
-          Ctrl K
-        </kbd>
-      {/if}
+        {#if query}
+          <kbd
+            class="pointer-events-none hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
+          >
+            ↵
+          </kbd>
+        {:else}
+          <kbd
+            class="pointer-events-none hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block"
+          >
+            Ctrl K
+          </kbd>
+        {/if}
+      </div>
     </div>
 
     <!-- Top K Selector (custom shadcn-style dropdown) -->
@@ -797,6 +968,47 @@
     </div>
   </header>
 
+  <!-- Active Image Search Banner -->
+  {#if imageQuery || visionDownloadText}
+    <div
+      class="flex shrink-0 items-center gap-2.5 border-b border-border bg-muted/40 px-4 py-2"
+    >
+      {#if visionDownloadText}
+        <Loader2 class="h-3.5 w-3.5 animate-spin text-primary" />
+        <span class="text-xs font-medium text-foreground">{visionDownloadText}</span>
+      {:else if imageQuery}
+        {#if imageQuery.thumbUrl}
+          <img
+            src={imageQuery.thumbUrl}
+            alt={imageQuery.label}
+            class="h-8 w-8 rounded-md border border-primary/40 object-cover shadow-xs"
+            draggable="false"
+          />
+        {/if}
+        <span class="inline-flex items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-2.5 py-0.5 text-[11.5px] font-medium text-primary">
+          <Upload class="h-3 w-3" />
+          Similar to: {imageQuery.label}
+        </span>
+        <span class="text-[11.5px] text-muted-foreground">
+          {hits.length} match{hits.length === 1 ? "" : "es"}
+        </span>
+        <button
+          type="button"
+          aria-label="Clear image search"
+          onclick={() => {
+            imageQuery = null;
+            hasSearched = false;
+            hits = [];
+            lastQueryMs = null;
+          }}
+          class="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+        >
+          <X class="h-3.5 w-3.5" />
+        </button>
+      {/if}
+    </div>
+  {/if}
+
   <!-- Active Filter Chips -->
   {#if hasFilterChips()}
     <div
@@ -903,18 +1115,18 @@
           <div class="flex h-11 w-11 items-center justify-center rounded-full bg-muted">
             <Images class="h-5 w-5 text-muted-foreground" />
           </div>
-          <h2 class="text-base font-semibold tracking-tight">No photos indexed yet</h2>
+          <h2 class="text-base font-semibold tracking-tight">Welcome to Lynx</h2>
           <p class="text-xs leading-relaxed text-muted-foreground">
-            Choose a folder or select individual images to build your private, local semantic index.
+            Choose your photos folder to automatically build your private, offline index. Unchanged photos are skipped on future scans.
           </p>
           <div class="mt-1 flex items-center gap-2">
             <Button onclick={handleIndexFolder} disabled={indexJob?.active}>
               <FolderPlus class="h-3.5 w-3.5" />
-              <span>Index folder…</span>
+              <span>Choose photos folder…</span>
             </Button>
             <Button variant="outline" onclick={handleIndexImages} disabled={indexJob?.active}>
               <ImagePlus class="h-3.5 w-3.5" />
-              <span>Index images…</span>
+              <span>Pick images…</span>
             </Button>
           </div>
           <div
@@ -977,6 +1189,9 @@
           <h2 class="mt-1 text-xl font-semibold tracking-tight">Ready to search</h2>
           <p class="text-[15px] leading-relaxed text-muted-foreground">
             Describe a photo in plain English, like <span class="font-medium text-foreground">"red car on a rainy street"</span>, and press <kbd class="rounded border border-border bg-muted px-1.5 py-0.5 text-xs">Enter</kbd>.
+          </p>
+          <p class="text-[13.5px] leading-relaxed text-muted-foreground/85">
+            Or click the <Upload class="inline h-3.5 w-3.5 align-text-bottom text-primary" /> icon or drag and drop a photo here to find visually similar images.
           </p>
           {#if status.gpu_mode}
             <p class="text-[13.5px] leading-relaxed text-muted-foreground/85">
@@ -1195,11 +1410,20 @@
       <FolderOpen class="h-3.5 w-3.5 text-muted-foreground" />
       <span>Show in Explorer</span>
     </button>
+    <div class="my-1 h-px bg-border"></div>
+    <button
+      type="button"
+      onclick={() => handleFindSimilar(contextMenu.hit)}
+      class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-primary hover:bg-primary/10 cursor-pointer"
+    >
+      <Images class="h-3.5 w-3.5" />
+      <span>Find similar photos</span>
+    </button>
   </div>
 {/if}
 
 <!-- Update / Changelog Notification Toast -->
-{#if updateToastVisible && !whatsNewOpen}
+{#if updateToastVisible && !whatsNewOpen && status.state === "ready"}
   <div
     class="fixed bottom-11 right-5 z-40 flex w-[300px] flex-col gap-3 rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-xl backdrop-blur-md"
   >
@@ -1230,6 +1454,27 @@
 {/if}
 
 <WhatsNewModal open={whatsNewOpen} entries={changelog} onclose={closeWhatsNew} />
+
+<!-- Drag-and-Drop Overlay for Image-to-Image Search -->
+{#if isDraggingFile}
+  <div
+    class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-8 backdrop-blur-sm"
+  >
+    <div
+      class="flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-primary bg-card/95 p-10 text-center shadow-2xl"
+    >
+      <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/15 text-primary">
+        <Upload class="h-7 w-7" />
+      </div>
+      <h2 class="text-lg font-semibold tracking-tight text-foreground">
+        Drop image to search
+      </h2>
+      <p class="text-xs text-muted-foreground">
+        Release a JPEG, PNG, WebP, BMP, or GIF photo to find visually similar images.
+      </p>
+    </div>
+  </div>
+{/if}
 
 <!-- Error Toast -->
 {#if errorToast}

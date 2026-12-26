@@ -5,7 +5,25 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use crate::manifest::Manifest;
+use crate::model::VisionEncoder;
+use crate::preprocess::decode_and_preprocess;
 use crate::store::Store;
+
+/// Decode, preprocess, and encode a single external image file into an L2-normalized embedding
+/// plus its 320 px JPEG preview thumbnail bytes. Shared across CLI, MCP, and Desktop UI.
+pub fn encode_query_image(
+    path: &std::path::Path,
+    manifest: &Manifest,
+    vision: &mut VisionEncoder,
+) -> Result<(Vec<f32>, Vec<u8>)> {
+    if !path.is_file() {
+        bail!("Query image not found: {}", path.display());
+    }
+    let decoded = decode_and_preprocess(path, manifest)?;
+    let emb = vision.encode_batch(&decoded.tensor_nchw, 1)?;
+    Ok((emb, decoded.thumbnail_jpeg))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -135,9 +153,19 @@ impl VectorIndex {
         Ok(true)
     }
 
+    /// Retrieve a stored vector by image ID from RAM without hitting SQLite.
+    pub fn get_vector_by_id(&self, id: i64) -> Option<Vec<f32>> {
+        let idx = self.ids.iter().position(|&x| x == id)?;
+        let start = idx.checked_mul(self.dim)?;
+        let slice = self.vectors_f16.get(start..start + self.dim)?;
+        let mut out: Vec<f32> = slice.iter().map(|v| v.to_f32()).collect();
+        crate::preprocess::l2_normalize(&mut out);
+        Some(out)
+    }
+
     /// Exact parallel dot-product top-K search.
     pub fn search_top_k(&self, query: &[f32], top_k: usize) -> Result<Vec<(i64, f32)>> {
-        self.search_top_k_filtered(query, top_k, None)
+        self.search_top_k_filtered_excluding(query, top_k, None, None)
     }
 
     /// Exact parallel dot-product top-K search restricted to an optional candidate ID set
@@ -147,6 +175,18 @@ impl VectorIndex {
         query: &[f32],
         top_k: usize,
         allowed_ids: Option<&HashSet<i64>>,
+    ) -> Result<Vec<(i64, f32)>> {
+        self.search_top_k_filtered_excluding(query, top_k, allowed_ids, None)
+    }
+
+    /// Exact parallel dot-product top-K search with optional candidate ID allowlist
+    /// and optional single image ID exclusion (used by image-to-image search).
+    pub fn search_top_k_filtered_excluding(
+        &self,
+        query: &[f32],
+        top_k: usize,
+        allowed_ids: Option<&HashSet<i64>>,
+        exclude_id: Option<i64>,
     ) -> Result<Vec<(i64, f32)>> {
         if self.dim == 0 || self.ids.is_empty() || top_k == 0 {
             return Ok(Vec::new());
@@ -171,8 +211,12 @@ impl VectorIndex {
             .par_chunks_exact(dim)
             .enumerate()
             .filter_map(|(idx, vec_f16)| {
+                let id = ids[idx];
+                if exclude_id == Some(id) {
+                    return None;
+                }
                 if let Some(allowed) = allowed_ids
-                    && !allowed.contains(&ids[idx])
+                    && !allowed.contains(&id)
                 {
                     return None;
                 }

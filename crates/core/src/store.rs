@@ -527,6 +527,35 @@ impl Store {
         Ok(row)
     }
 
+    /// Fetch the stored L2-normalized embedding for an indexed image as f32.
+    /// Returns `Ok(None)` if the image does not exist or has no embedding.
+    pub fn get_embedding_by_id(&self, id: i64, expected_dim: usize) -> Result<Option<Vec<f32>>> {
+        let blob: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT embedding FROM images WHERE id = ?1 AND embedding IS NOT NULL",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(bytes) = blob else {
+            return Ok(None);
+        };
+        let expected_bytes = expected_dim * 2;
+        if bytes.len() != expected_bytes {
+            bail!(
+                "Image id={id} has unexpected embedding size {} (expected {expected_bytes})",
+                bytes.len()
+            );
+        }
+        let mut out = Vec::with_capacity(expected_dim);
+        for chunk in bytes.chunks_exact(2) {
+            out.push(half::f16::from_le_bytes([chunk[0], chunk[1]]).to_f32());
+        }
+        crate::preprocess::l2_normalize(&mut out);
+        Ok(Some(out))
+    }
+
     /// Query deterministic SQL candidate IDs matching extracted metadata filters.
     /// Returns `Ok(None)` when no metadata filters are active (search entire vector index).
     pub fn query_candidate_ids(

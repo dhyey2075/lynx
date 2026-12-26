@@ -85,7 +85,7 @@
       <!-- Header -->
       <div class="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
         <div class="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <Zap class="h-3.5 w-3.5 text-amber-500" />
+          <Zap class="h-3.5 w-3.5 text-primary" />
           <span>What's new</span>
         </div>
         <button
@@ -103,7 +103,7 @@
         <!-- Hero -->
         <div class="mb-6 flex items-center gap-3.5">
           <div
-            class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500 ring-1 ring-amber-500/25"
+            class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/25"
           >
             <Images class="h-6 w-6" />
           </div>
@@ -210,7 +210,7 @@
         <button
           type="button"
           onclick={onclose}
-          class="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 cursor-pointer"
+          class="rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 cursor-pointer"
         >
           Got it
         </button>

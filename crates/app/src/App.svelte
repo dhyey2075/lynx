@@ -568,7 +568,7 @@
         class={cn(
           "inline-flex h-full items-center gap-1 rounded-md px-2.5 text-[11.5px] font-medium transition-all cursor-pointer",
           status.gpu_mode
-            ? "bg-emerald-600 text-white shadow-xs dark:bg-emerald-600"
+            ? "bg-primary text-primary-foreground shadow-xs"
             : "text-muted-foreground hover:text-foreground"
         )}
       >
@@ -588,7 +588,7 @@
       class={cn(
         "inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer disabled:pointer-events-none disabled:opacity-40",
         status.gpu_mode && status.llm_filters
-          ? "border-blue-500/40 bg-blue-500/12 text-blue-700 dark:border-blue-400/40 dark:bg-blue-500/20 dark:text-blue-300"
+          ? "border-primary/45 bg-primary/12 text-primary"
           : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
       )}
     >
@@ -740,7 +740,7 @@
       {/if}
       {#if appliedFilters?.semantic_query && candidateCount !== null}
         <span
-          class="inline-flex items-center gap-1 rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-[11.5px] font-medium text-blue-700 dark:text-blue-300"
+          class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11.5px] font-medium text-primary"
         >
           <Sparkles class="h-3 w-3" />
           "{appliedFilters.semantic_query}"
@@ -965,7 +965,7 @@
         indexJob.stage === "error"
           ? "border-destructive/40 bg-destructive/10 text-destructive"
           : indexJob.stage === "done"
-            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
+            ? "border-primary/30 bg-primary/10 text-foreground"
             : "border-border bg-card text-foreground"
       )}
     >
@@ -1037,10 +1037,10 @@
       </button>
       <span class="opacity-40">·</span>
       {#if status.gpu_mode && status.llm_filters}
-        <span class="inline-block h-1.5 w-1.5 rounded-full bg-blue-500"></span>
+        <span class="inline-block h-1.5 w-1.5 rounded-full bg-primary"></span>
         <span>GPU · Filters: {status.llm_model || "Gemma"}</span>
       {:else if status.gpu_mode}
-        <span class="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+        <span class="inline-block h-1.5 w-1.5 rounded-full bg-primary/70"></span>
         <span>GPU · Instant search</span>
       {:else}
         <span class="inline-block h-1.5 w-1.5 rounded-full bg-muted-foreground/50"></span>
@@ -1084,7 +1084,7 @@
   >
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 text-[13px] font-semibold text-foreground">
-        <Zap class="h-3.5 w-3.5 text-amber-500" />
+        <Zap class="h-3.5 w-3.5 text-primary" />
         <span>Updated to {CURRENT_VERSION}</span>
       </div>
       <button
@@ -1100,7 +1100,7 @@
       <button
         type="button"
         onclick={openWhatsNew}
-        class="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 cursor-pointer"
+        class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 cursor-pointer"
       >
         See what changed
       </button>
